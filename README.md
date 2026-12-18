@@ -10,130 +10,108 @@ Mit dieser App erfasst du die Mitarbeit von Schüler:innen in **Sport** und **Po
 
 ---
 
-## Neu in Version 3.0.0: Stundenwert in Prozent
+## Neu in Version 4.0.0: Häufigkeiten und Notenpunkte
+
+Das neue Modell ersetzt das Rechnen mit Prozent (Version 3) und das Punktekonto (Version 2).
 
 ### So wird gerechnet
-- Jede Person bekommt in jeder **gewerteten Stunde** einen **Stundenwert in Prozent**: Startwert der Stunde plus alle Einträge dieser Stunde, begrenzt auf 0–100 %. Plus-Einträge dürfen mehrfach vergeben werden.
-- **Notenvorschlag:** Durchschnitt aller gewerteten Stunden im Zeitraum, umgerechnet mit dem Notenschlüssel.
-  - Bis 4 Stunden gewertet sind, gilt der Vorschlag als **„vorläufig“**.
-  - Die Lehrkraft bestätigt oder ändert ihn, optional mit Begründung.
-- **Neben jedem Namen:** Durchschnitt und vorläufige Note, z. B. `84 % · 2`.
-- **Wertungsfrei** (zählt nicht zum Durchschnitt):
-  - nicht anwesend (immer entschuldigt; Entschuldigungen werden nicht mehr nachverfolgt)
-  - Sportbefreiung mit Attest bzw. innerhalb der Frist
+- **Ergebnis:** Grundwert + Zuschläge − Abzüge, intern immer in **Notenpunkten 0–15**, am Ende gerundet (ab ,5 auf).
+- **Anzeige:**
+  - Sek II zeigt Punkte. Bei 4 Punkten oder darunter erscheint ein Hinweis zur Abiturzulassung.
+  - Sek I zeigt die Note: 1 ab 13 · 2 ab 10 · 3 ab 7 · 4 ab 4 · 5 ab 1 · 6 darunter.
+  - Die Punkte selbst sind nur im Nachweis sichtbar.
+- **Gewertete Stunden:** alle anwesenden Stunden, außer
+  - Sportbefreiung mit Attest bzw. innerhalb der Frist (außer bei passiver Aufgabe)
   - eingeschränkte Teilnahme
-- **Startwerte:** Sport 88 % („gut“) · PB Sek I 65 %, Sek II 60 % (jeweils Note 3).
 
-| Notenschlüssel Sek I (Kl. 8–10) | ab |
-|---|---|
-| 1 | 96 % |
-| 2 | 80 % |
-| 3 | 60 % |
-| 4 | 45 % |
-| 5 | 16 % |
-| 6 | darunter |
+  Eine unentschuldigte Befreiung zählt als gewertete Stunde.
+- **Häufigkeit:** Anteil der gewerteten Stunden mit dem Ereignis. Genau eine Stunde gilt immer als vereinzelt.
+  - vereinzelt bis 10 %
+  - mehrfach bis 25 %
+  - häufig bis 50 %
+  - regelmäßig bis 85 %
+  - durchgehend darüber
+- **Vorläufig:** Bis 4 Stunden gewertet sind, steht der Wert als „vorläufig“ da.
+- **Neuberechnung:** Alles wird bei jeder Anzeige aus den Einträgen und den aktuellen Einstellungen neu berechnet. Bestätigte Noten abgeschlossener Zeiträume bleiben unverändert.
 
-**Notenschlüssel Sek II (11 GK, 12 GK):**
-- 15 ab 95 % · 14 ab 90 · 13 ab 85 · 12 ab 80 · 11 ab 75
-- 10 ab 70 · 9 ab 65 · 8 ab 60 · 7 ab 55 · 6 ab 50
-- 5 ab 45 · 4 ab 40 · 3 ab 33 · 2 ab 27 · 1 ab 20 · 0 darunter
-- Bei 4 Punkten oder darunter erscheint ein Hinweis: schwach ausreichend, eine Häufung kann Folgen für die Zulassung zum Abitur haben.
+| Abzüge je Kategorie | vereinzelt | mehrfach | häufig | regelmäßig / durchgehend |
+|---|---|---|---|---|
+| leicht | 0 | −1 | −3 | −6 |
+| schwer | −1 | −3 | −6 | −9 |
 
 ### Sport
-- **Einsatz-Stufen** ersetzen den Startwert der Stunde. Du trägst nur Abweichungen ein:
-  - gut 88 % (Standard) · befriedigend 70 % · ausreichend 52 % · mangelhaft 30 % · ungenügend 8 %
-- **Plus (+4 %):** Einsatz + · Beteiligung in Gesprächsphasen und Erklärungen · Hilfe und Unterstützung · Fachliche Beiträge und Reflexion · Besonders fair.
-- **Zusammenkommen sowie Auf- und Abbau:** + +4 % · braucht länger −4 % · stets sehr lange bzw. beteiligt sich nicht −8 %.
-- **Minus:**
-  - Unfairness −4 %, Unfairness schwer −10 %
-  - Störung, Unpünktlich, Schmuck nicht abgelegt: je −4 %
-- **Sportsachen vergessen, Fingernägel zu lang:** Die Stunde zählt 0 %.
-- **Sportbefreiung:**
-  - Mit Attest wertungsfrei.
-  - Ohne Attest wertungsfrei bis einschließlich der nächsten Sportstunde. Danach zählen die Stunden dieser Befreiung als **unentschuldigt (0 %)**, mit Hinweis. Daran ändern weder Protokoll noch passive Aufgabe etwas.
-  - Mit dem Haken „Attest nachgereicht“ wird alles neu berechnet.
-- **„Hatte passive Aufgabe“** (nur bei Befreiung): Die Stunde wird gewertet, Start bei 88 %.
-- **Protokoll (freiwillig):** sehr gut 100 · gut 88 · befriedigend 70 · ausreichend 52 · mangelhaft 30 %.
-  - Bei Befreiung ersetzt es den Stundenwert.
-  - Bei vergessenen Sportsachen oder Fingernägeln ersetzt es die 0 %, höchstens bis 52 %.
-  - Es zählt zur Stunde, in der es geschrieben wurde; das Datum wählst du beim Eintragen.
+- **Grundwert:** Durchschnitt der Einsatzstufen.
+  - Stufen: sehr gut 14 · gut 11 · **befriedigend 8 (Standard)** · ausreichend 5 · mangelhaft 2 · ungenügend 0.
+  - Beim Antippen einer Stufe erscheinen Textbausteine (nach oben bzw. unten) und ein Freitextfeld; beides steht im Nachweis und im Feedback.
+- **Zuschlag nach Häufigkeit der Stunden mit mindestens einem Plus-Eintrag:** mehrfach +1 · häufig +2 · regelmäßig/durchgehend +3.
+  - Plus-Einträge: Beteiligung in Gesprächsphasen, Hilfe, fachliche Beiträge, besonders fair, Zusammenkommen +, Auf- und Abbau +.
+- **Abzug leicht:** Unpünktlich, Zusammenkommen „braucht länger“, Auf- und Abbau „braucht länger“, Störung, Unfairness, Schmuck.
+- **Abzug schwer:** Sportsachen vergessen, Fingernägel zu lang, unentschuldigte Befreiung, Unfairness schwer, Zusammenkommen „stets sehr lange“, Auf- und Abbau „beteiligt sich nicht“.
+  - Sportsachen vergessen, Fingernägel und unentschuldigte Befreiung wirken nur einmal, als schwerer Abzug. Diese Stunden zählen nicht zum Einsatz-Durchschnitt.
+- **Befreiung ohne Attest:** wertungsfrei bis einschließlich der nächsten Sportstunde, danach „unentschuldigt“ (mit Hinweis). Der Haken „Attest nachgereicht“ macht sie wieder wertungsfrei.
+- **Passive Aufgabe:** Nur wenn angetippt, wird eine Befreiungsstunde gewertet.
+- **Protokoll:** Die Funktion ist komplett entfernt.
 
 ### Politische Bildung
-| Eintrag | Wirkung |
-|---|---|
-| Redebeitrag AFB I / II / III | +5 / +10 / +15 % |
-| Hausaufgaben vorgetragen / vorhanden / unvollständig oder fehlt | +10 / 0 / −15 % |
-| Schriftlich + / o / − / nicht abgegeben | +10 / 0 / −5 / −10 % |
-| Respekt und Fairness + / − | +10 / −10 % |
-| Kommunikation und Zusammenarbeit + / − | +5 / −5 % |
-| Störung · Fehlendes Material · Arbeitsverhalten · Unpünktlich | je −5 % |
+- **Grundwert nach Häufigkeit der Stunden mit Redebeitrag:** keine/vereinzelt 8 · mehrfach 9 · häufig 10 · regelmäßig/durchgehend 11.
+  - „Hausaufgaben vorgetragen“ zählt als Beitrag.
+- **Qualität:**
+  - mehrfach AFB II/III +1
+  - häufig (oder öfter) AFB II/III +2
+  - häufig (oder öfter) AFB III +4 (statt +2)
+- **Respekt + / Kommunikation + (gemeinsam gezählt):** mehrfach +1, häufig oder öfter +2.
+- **Schriftlich:**
+  - überwiegend „+“ (mehr als die Hälfte der Aufgaben): +1
+  - „−“ und „nicht abgegeben“ zählen gemeinsam als leichte Abzugskategorie, bezogen auf die Zahl der Aufgaben
+- **Abzug leicht:** Störung, fehlendes Material, Arbeitsverhalten, Unpünktlich, Kommunikation −.
+- **Abzug schwer:** Hausaufgaben unvollständig/fehlt, Respekt −.
 
-Hausaufgaben und schriftliche Aufgaben zählen zur Stunde ihres Datums. Wer an dem Tag fehlt, wird automatisch als „nicht anwesend“ geführt.
+### Weitere Neuerungen
+- **Kopfleiste:** zeigt „Anwesend: 22 / 25“, in Sport zusätzlich „davon … befreit“.
+- **Abschluss:**
+  - Vorschlag bestätigen oder abweichen; bei Abweichung ist eine Begründung Pflicht.
+  - Das **Feedback entsteht automatisch** aus Satzbausteinen:
+    - persönlich, in der Du-Form, **ohne Zahlen**
+    - jeder Satz entspricht einem Rechenschritt
+    - Aufbau: amtliche Definition · „Das ist dir gelungen“ · „Daran kannst du arbeiten“ · „Dein Ziel“ · ggf. Begründung der Abweichung
+  - Der Text ist bearbeitbar, es gibt „Text kopieren“, und der Präsentationsmodus zeigt ihn.
+- **Feedback-Schnipsel exportieren (Word):**
+  - A4, zwei Spalten mit gestrichelten Schnittlinien, 10 pt, alphabetisch; die Note lässt sich ein- und ausblenden.
+  - Die Word-Datei (.docx) wird lokal erzeugt (eigener Code, keine Bibliothek, keine CDN), enthält bearbeitbaren Text und wird über das Teilen-Menü ausgegeben.
+  - **Die Datei ist nicht verschlüsselt:** nur zum Drucken verwenden und danach löschen.
+- **Bewertungsmaßstab** (Knopf „Maßstab“): zeigt Stufen, Kategorien, Häufigkeiten, Schlüssel und Beschreibungen, ohne Schülerdaten.
+- **Einstellungen:** Alle Stufen, Punktwerte, Häufigkeitsgrenzen, Abzüge, Textbausteine und Feedback-Sätze sind änderbar.
 
-### Sitzplan
-- Die Kacheln sind kleiner, damit breite Reihen mit Lücken auf den Bildschirm passen.
-- Ein **Größenregler** gilt jeweils pro Sitzplan.
-- Lange Namen werden mit „…“ gekürzt.
-- Die Tafel bleibt unten (Sicht der Lehrkraft).
-
-### Notenbegründung und Bewertungsmaßstab
-- **Feedback, Nachweis und Präsentation zeigen drei Ebenen:**
-  1. die amtliche Notendefinition
-  2. die fachliche Beschreibung (Sport: Notenbeschreibungen; PB: Inhaltliche Qualität, Beteiligung, Kommunikation und Zusammenarbeit)
-  3. zusammengefasste Belege, z. B. „Einsatz: 8× gut, 2× befriedigend · Plus: 3× Hilfe und Unterstützung“
-  - Dazu kommt **„So erreichst du die nächstbessere Note“**.
-- Die bisherigen Satzbausteine bleiben als frei bearbeitbare „persönliche Rückmeldung“ erhalten.
-- **Bewertungsmaßstab:** Der Knopf „Maßstab“ in jeder Lerngruppe zeigt Schlüssel, Stufen und Beschreibungen im Vollbild – ohne Schülerdaten.
-- **PB-Notenbeschreibungen:** Sie sind ein Entwurf. Bitte unter *Einstellungen → Fach Politische Bildung → Fachliche Notenbeschreibungen* prüfen.
-- **Änderbar:** Alle Prozentwerte, Stufen, Schlüssel und Beschreibungen findest du unter **Einstellungen**.
-
-### Zuordnung alter Einträge (Version 2 → 3)
-
-**Sport**
+### Zuordnung alter Einträge (Version 3 → 4)
 
 | Alter Eintrag | Neu | Wirkung |
 |---|---|---|
-| Nicht anwesend (mit Entschuldigungsstatus) | Nicht anwesend, Status entfällt | wertungsfrei |
-| Sportbefreiung, Attest ja | unverändert | wertungsfrei |
-| Sportbefreiung, Attest nein | Sportbefreiung, „Attest nachgereicht“ | wertungsfrei (keine rückwirkende 0 %) |
-| Eingeschränkte Teilnahme | unverändert | wertungsfrei |
-| Respekt und Fairness + / − | Besonders fair / Unfairness | +4 % / −4 % |
-| Einsatz in Übungsphasen + | Einsatz + | +4 % |
-| Einsatz in Übungsphasen − | Einsatz-Stufe „befriedigend“ | Stunde startet bei 70 % |
-| Passive Mitarbeit +2 / +1 | Beteiligung in Gesprächsphasen und Erklärungen | +4 % |
-| Passive Mitarbeit 0 | wertungsfreie Notiz | – |
-| Passive Mitarbeit −1 / −2 | Einsatz-Stufe „befriedigend“ | Stunde startet bei 70 % |
-| Beteiligung · Hilfe und Unterstützung · Fachliche Beiträge | unverändert | +4 % |
-| Zügiges Zusammenkommen + / − | Zusammenkommen + / braucht länger | +4 % / −4 % |
-| Auf- und Abbau + / − | Auf- und Abbau + / braucht länger | +4 % / −4 % |
-| Fehlendes Material: Sportsachen vergessen (oder ohne Angabe) | Sportsachen vergessen | Stunde 0 % |
-| Fehlendes Material: Fingernägel zu lang | Fingernägel zu lang | Stunde 0 % |
-| Fehlendes Material: Schmuck nicht abgelegt | Schmuck nicht abgelegt | −4 % |
-| Entschuldigung nicht nachgereicht | wertungsfreie Notiz | – |
-| Unpünktlich · Störung | unverändert | −4 % |
+| Einsatz-Stufe gut / befriedigend / ausreichend / mangelhaft / ungenügend | gleichnamige Stufe | 11 / 8 / 5 / 2 / 0 Punkte |
+| Einsatz + (ohne niedrigere Stufe in der Stunde) | Einsatzstufe „gut“ | 11 |
+| Einsatz + (mit niedrigerer Stufe in der Stunde) | gelöscht | – |
+| Protokoll | gelöscht | – |
+| Notiz „Entschuldigung nicht nachgereicht“ | gelöscht | – |
+| Notiz „Passive Mitarbeit 0“ | bleibt als Notiz | wertungsfrei |
+| alle anderen Einträge (Sport und PB) | unverändert | nach der neuen Tabelle |
+| selbst angelegte Kategorien | + → Plus-Eintrag, − → Abzug leicht | |
 
-**PB:** Alle Kategorien bleiben gleich und werden mit den neuen Prozentwerten gewertet (siehe Tabelle oben).
-
-**Beide Fächer:**
-- Selbst angelegte Kategorien: + → +4 % (Sport) bzw. +5 % (PB), − → −4 % bzw. −5 %.
-- Abgeschlossene Zeiträume und bestätigte Noten bleiben unverändert und sind als „älteres Bewertungssystem“ markiert.
-- Gezählte Stunden und Zeiträume bleiben.
-- Sitzpläne bekommen die Kachelgröße 75 %.
-
-### Sicherheit beim Update
-- Vor der Umstellung legt die App automatisch eine **verschlüsselte Kopie des alten Stands** an. Du stellst sie unter *Einstellungen → PIN und Sicherungspasswort → „Stand vor dem Update (Format 2) wiederherstellen“* wieder her.
-- **Ältere Sicherungsdateien** (Version 1 und 2) werden beim Laden erkannt und genauso migriert.
-- **Tests:** `tests/index.html` prüft die Notenberechnung (alle Beispielfälle) und die Migration. Am Rechner über einen lokalen Webserver öffnen; die Seite wird von der App nicht benötigt.
+- **Stichtag:** Stunden bis zum Update ohne Einsatz-Eintrag gelten weiter als **„gut“** (in Version 3 war „gut“ der Standard). Neue Stunden haben den Standard „befriedigend“.
+- **Abgeschlossene Zeiträume:** Bestätigte Noten bleiben unverändert und sind als „älteres Bewertungssystem“ markiert. Ihr Feedback bleibt als Text erhalten.
+- **Entwürfe:** Unbestätigte Feedback-Entwürfe werden verworfen und neu erzeugt.
+- **Interne Kopie:** Vor der Umstellung legt die App eine verschlüsselte Kopie des alten Stands an. Wiederherstellen: *Einstellungen → PIN und Sicherungspasswort*.
+- **Ältere Sicherungsdateien** (Version 1, 2, 3) werden beim Laden erkannt und genauso umgestellt.
+- **Tests:** `tests/index.html` prüft alle Beispielfälle, die Häufigkeitsskala, das Feedback (keine Zahlen) und die Migration. Die Seite ist für die App nicht nötig.
 
 <details>
 <summary>Frühere Versionen</summary>
 
+- **3.0.0:** Stundenwert in Prozent (abgelöst durch 4.0.0).
 - **2.0.0:**
-  - Punktekonto (abgelöst durch 3.0.0)
+  - Punktekonto
   - PIN mit Geräteschlüssel, Sicherungspasswort
   - individuelle Zeiträume, Hausaufgaben-Kategorie
   - Sitzplan aus Sicht der Lehrkraft
-- **1.0.0:** erste Version (Start bei 3,0 ± Gewicht).
+- **1.0.0:** erste Version.
 </details>
 
 ---
@@ -189,14 +167,14 @@ GitHub Pages stellt die App-Dateien nur bereit. **Schülerdaten landen nie auf G
 
 **Neue Version veröffentlichen:**
 1. Geänderte Dateien hochladen (**Add file → Upload files**, gleiche Ordnerstruktur).
-2. In `sw.js` die Zeile `const VERSION = '…';` erhöhen (aktuell `3.0.0`).
+2. In `sw.js` die Zeile `const VERSION = '…';` erhöhen (aktuell `4.0.1`).
 3. Neue App-Dateien in `ASSETS` in `sw.js` eintragen.
 4. Bei Änderungen am Datenformat: `SCHEMA_VERSION` in `js/model.js` erhöhen und eine Migration in `MIGRATIONS` ergänzen.
 
 ## 5. Bedienung in Kürze
 
 **Bewerten**
-- Ein Namen antippen öffnet das Bewertungsmenü; die Wirkung steht auf den Knöpfen.
+- Ein Namen antippen öffnet das Eintragsmenü (Reihenfolge wie im Unterricht); bei der Einsatzstufe gibt es Textbausteine und Freitext.
 - **Mehrfachauswahl:** Knopf „Mehrfachauswahl“ oder einen Namen lange gedrückt halten.
 - **Hausaufgaben (PB):**
   1. Mehrfachauswahl → „Alle Anwesenden“ → Hausaufgaben „vorhanden“.

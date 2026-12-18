@@ -5,16 +5,17 @@ import {
   deriveKey, deriveBits, importAesKey, generateDeviceKey, encryptBytes, decryptBytes,
   encryptJSON, decryptJSON, randomBytes, toB64, fromB64, ITERATIONS,
 } from './crypto.js';
-import { defaultSettings, DEFAULT_CLASSES, SUBJECT_ORDER, sportConfig, pbConfig } from './defaults.js';
+import { defaultSettings, DEFAULT_CLASSES, SUBJECT_ORDER, sportConfig, pbConfig, defaultKeys, defaultOfficial } from './defaults.js';
 import { uid, today, addDays, daysBetween, currentLesson } from './util.js';
 
 // Bei Änderungen am Datenformat: SCHEMA_VERSION erhöhen und unten eine Migration ergänzen.
 // Vor jeder Migration bleibt der alte verschlüsselte Stand als „pre_migration_s<n>“ erhalten.
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const MIGRATIONS = {
   2: migrateTo2,
   3: migrateTo3,
+  4: migrateTo4,
 };
 
 // S.meta: Schlüsselinformationen (v2) oder – vor dem Update – die alten Passwort-Metadaten
@@ -314,7 +315,82 @@ function migrateTo2(d) {
   }
 }
 
-// Version 2 → 3: Stundenwert in Prozent statt Punktekonto (Zuordnungstabelle siehe README)
+// Version 3 → 4: Häufigkeiten und Notenpunkte (Zuordnungstabelle siehe README)
+function migrateTo4(d) {
+  const st = d.settings;
+  const oldSport = (st.subjects && st.subjects.sport) || {};
+  const oldPb = (st.subjects && st.subjects.pb) || {};
+  const sport = sportConfig();
+  const pb = pbConfig();
+  carryConfig4(sport, oldSport, 'sport');
+  carryConfig4(pb, oldPb, 'pb');
+  const oldArts = oldPb.written && oldPb.written.arts;
+  if (Array.isArray(oldArts) && oldArts.length) pb.written.arts = oldArts.slice();
+  st.subjects = { sport, pb };
+  st.keys = defaultKeys();
+  st.official = defaultOfficial();
+  delete st.rounding;
+
+  const t = today();
+  const defPts = sport.cats.find(c => c.id === 'einsatzstufe').levels.find(l => l.id === sport.defaultLevel).pts;
+  const levelPts = id => (sport.cats.find(c => c.id === 'einsatzstufe').levels.find(l => l.id === id) || {}).pts;
+  for (const g of d.groups) {
+    if (g.fach === 'sport') {
+      const before = g.entries;
+      const out = [];
+      for (const e of before) {
+        if (e.cat === 'protokoll') continue; // Protokoll entfällt komplett
+        if (e.cat === 'notiz' && /^Entschuldigung nicht nachgereicht/.test(e.note || '')) continue;
+        if (e.cat === 'einsatz') {
+          // „Einsatz +“ → Einsatzstufe „gut“, wenn in dieser Stunde keine (niedrigere) Stufe eingetragen ist
+          const hasStufe = before.some(x => x.sid === e.sid && x.date === e.date && x.cat === 'einsatzstufe')
+            || out.some(x => x.sid === e.sid && x.date === e.date && x.cat === 'einsatzstufe');
+          if (!hasStufe) out.push({ ...e, cat: 'einsatzstufe', level: 'gut', sign: 1 });
+          continue;
+        }
+        if (e.cat === 'einsatzstufe') { out.push({ ...e, sign: Math.sign((levelPts(e.level) ?? defPts) - defPts) }); continue; }
+        out.push(e);
+      }
+      g.entries = out;
+      // Stichtag: Stunden bis zum Update ohne Einsatz-Eintrag gelten weiter als „gut“ (damaliger Standard)
+      const past = g.lessons.filter(x => x <= t);
+      if (past.length) g.legacyEinsatzUntil = past[past.length - 1];
+    }
+    for (const rec of Object.values(g.closed || {})) {
+      for (const r of Object.values(rec.results || {})) {
+        if (r.confirmed) {
+          if (!r.text && r.feedback) r.text = Object.values(r.feedback).filter(x => typeof x === 'string' && x.trim()).join('\n\n');
+          if (!r.legacy) r.legacy = 'v3';
+        } else {
+          delete r.feedback; delete r.belege; // unbestätigte Entwürfe werden neu erzeugt
+        }
+      }
+    }
+  }
+}
+
+function carryConfig4(n, o, fach) {
+  if (o.thresholds) for (const k of Object.keys(n.thresholds)) if (Number.isFinite(o.thresholds[k])) n.thresholds[k] = o.thresholds[k];
+  if (Number.isFinite(o.periodWeeks)) n.periodWeeks = o.periodWeeks;
+  for (const oc of o.cats || []) {
+    const nc = n.cats.find(c => c.id === oc.id);
+    if (nc) { if (oc.hidden && nc.kind !== 'notiz') nc.hidden = true; continue; }
+    if (oc.custom) {
+      const plus = oc.plus === true || Number(oc.plus) > 0;
+      const minus = !!oc.minus;
+      n.cats.push({
+        id: oc.id, label: oc.label, custom: true, hidden: !!oc.hidden,
+        section: fach === 'sport' ? (plus && !minus ? 'plus' : 'abzug') : 'weitere',
+        plus: plus || undefined, minus: minus ? 'leicht' : undefined,
+        subs: oc.subs || [], hint: oc.hint || '',
+        fb: minus ? `Bei „${oc.label}“ gab es {freq} Abzüge.` : `bei „${oc.label}“`,
+        ziel: `Achte auf „${oc.label}“.`,
+      });
+    }
+  }
+}
+
+// Version 2 → 3: Stundenwert in Prozent statt Punktekonto
 function migrateTo3(d) {
   const st = d.settings;
   const oldSport = (st.subjects && st.subjects.sport) || {};
@@ -488,6 +564,19 @@ export function removeLesson(g, date) {
   g.lessons = g.lessons.filter(d => d !== date);
 }
 
+// +1 = positiv, −1 = Abzug, 0 = wertungsfrei bzw. Standard
+export function entrySign(cfg, cat, level, fallback = 0) {
+  if (!cat) return fallback || 0;
+  if (cat.kind === 'base' && level) {
+    const def = cat.levels.find(l => l.id === cfg.defaultLevel);
+    return Math.sign(Number(level.pts) - Number(def ? def.pts : 8));
+  }
+  if (cat.kind === 'zero') return -1;
+  if (cat.neutral) return 0;
+  if (level) return level.effect === 'plus' || level.effect === 'beitrag' ? 1 : level.effect === 'leicht' || level.effect === 'schwer' ? -1 : 0;
+  return fallback || 0;
+}
+
 const isAbsent = (g, sid, date) => g.entries.some(e => e.sid === sid && e.cat === 'abwesend' && e.date === date);
 
 // Ergebnis: { added: [...], skipped: [sid …] } (skipped = an diesem Tag nicht anwesend)
@@ -498,11 +587,7 @@ export function addEntries(g, sids, o) {
   const cat = cfg.cats.find(c => c.id === o.cat);
   const level = cat && cat.levels ? cat.levels.find(l => l.id === o.level) : null;
   // Vorzeichen für Anzeige und Häufungshinweis
-  const sign = !cat ? (o.sign || 0)
-    : cat.kind === 'base' && level ? Math.sign(Number(level.pct) - Number(cfg.start))
-      : cat.kind === 'zero' ? -1
-        : cat.kind === 'protocol' || cat.kind === 'passive' || cat.neutral ? 0
-          : level ? Math.sign(Number(level.pct)) : (o.sign || 0);
+  const sign = entrySign(cfg, cat, level, o.sign);
   const date = o.date || today();
   const added = [], skipped = [];
   addLesson(g, date);
@@ -517,8 +602,8 @@ export function addEntries(g, sids, o) {
       if (isAbsent(g, sid, date)) { skipped.push(sid); continue; }
       g.entries = g.entries.filter(e => !(e.sid === sid && e.cat === o.cat && e.date === date));
     }
-    // Pro Tag nur eine Einsatz-Stufe, ein Protokoll, ein „passive Aufgabe“
-    if (cat && (cat.kind === 'base' || cat.kind === 'protocol' || cat.kind === 'passive')) {
+    // Pro Tag nur eine Einsatzstufe und ein „passive Aufgabe“
+    if (cat && (cat.kind === 'base' || cat.kind === 'passive')) {
       g.entries = g.entries.filter(e => !(e.sid === sid && e.cat === o.cat && e.date === date));
     }
     const e = { id: uid(), sid, cat: o.cat, sign, date, stunde: o.date ? 0 : stunde, ts };
@@ -526,6 +611,7 @@ export function addEntries(g, sids, o) {
     if (o.sub) e.sub = o.sub;
     if (o.note) e.note = o.note;
     if (o.extra) e.extra = { ...o.extra };
+    if (o.reasons && o.reasons.length) e.reasons = o.reasons.slice();
     g.entries.push(e);
     added.push(e);
   }

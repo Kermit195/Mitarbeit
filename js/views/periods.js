@@ -4,10 +4,10 @@ import { h, uid, today, addDays, fmtDate, fmtShort, isoDate, daysBetween, weekda
 import { S, save, subjCfg, sortedStudents, studentLabel, addLesson, removeLesson } from '../model.js';
 import { go, render } from '../nav.js';
 import { btn, formDialog, confirmDialog, alertDialog, toast } from '../ui.js';
-import { periodsOf, scoreOf, hintsOf, redeStats, lessonsIn, fmtPct, weakSek2 } from '../grading.js';
+import { periodsOf, compute, hintsOf, redeStats, lessonsIn, weakSek2, fmtSigned } from '../grading.js';
 import { pushUndo } from '../undo.js';
-import { fmtGrade } from './common.js';
-import { SEK2_WARN } from '../explain.js';
+import { fmtGrade, SEK2_WARN } from './common.js';
+import { exportSection } from './exportui.js';
 import { openWizard } from './wizard.js';
 
 export function renderPeriods(main, g, v) {
@@ -158,10 +158,12 @@ function renderDetail(main, g, v, p) {
   const min = Number(S.data.settings.minLessons) || 4;
   const table = h('table.grades-table',
     h('thead', h('tr',
-      h('th', 'Name'), h('th', 'gewertet'), h('th', 'Durchschnitt'), rs && h('th', 'Redebeitr.'),
+      h('th', 'Name'), h('th', 'gewertet'), h('th', 'Grundwert'), h('th', 'Zu-/Abschläge'), rs && h('th', 'Redebeitr.'),
       h('th', 'Vorschlag'), h('th', 'Note'), h('th', 'Hinweise'))),
     h('tbody', sts.map(st => {
-      const sc = scoreOf(g, st.id, p);
+      const sc = compute(g, st.id, p);
+      const grund = sc.steps.find(s => s.type === 'grund');
+      const delta = sc.steps.filter(s => s.type !== 'grund').reduce((a, s) => a + s.value, 0);
       const r = results[st.id];
       const notes = hi.haeufung.filter(x => x.sid === st.id).map(x => h('span.tag.warn', `${x.n}× ${x.label}`));
       if (hi.luecken.some(x => x.sid === st.id)) notes.push(h('span.tag', 'wenig beobachtet'));
@@ -171,14 +173,16 @@ function renderDetail(main, g, v, p) {
       else if (r && r.confirmed && r.grade !== r.proposalGrade) notes.push(h('span.tag', 'abweichend'));
       return h('tr.clickable', { onClick: () => openWizard(g, p, st.id) },
         h('th', studentLabel(st)),
-        h('td', `${sc.graded}/${sc.lessons}`),
-        h('td', sc.avg === null ? '–' : fmtPct(Math.round(sc.avg * 10) / 10)),
+        h('td', `${sc.total}/${sc.lessons}`),
+        h('td', sc.total ? String(Math.round(grund.value * 100) / 100).replace('.', ',') : '–'),
+        h('td', sc.total ? fmtSigned(delta) : '–'),
         rs && h('td', `${rs.counts[st.id] || 0} (Ø ${rs.avg.toFixed(1).replace('.', ',')})`),
         h('td', fmtGrade(g, sc.grade)),
         h('td', r && r.confirmed ? h('strong', fmtGrade(g, r.grade)) : h('span.muted', 'offen')),
         h('td.notes', notes));
     })));
-  main.append(h('p.hint', `Durchschnitt aller gewerteten Stunden; unter ${min} gewerteten Stunden ist der Vorschlag vorläufig. Wertungsfrei: nicht anwesend, Befreiung (mit Attest bzw. innerhalb der Frist), eingeschränkte Teilnahme.`), h('div.table-wrap', table));
+  main.append(h('p.hint', `Ergebnis = Grundwert + Zuschläge − Abzüge (Notenpunkte, gerundet). Unter ${min} gewerteten Stunden ist der Vorschlag vorläufig. Zeile antippen für Details und Abschluss.`), h('div.table-wrap', table));
+  if (sts.some(st => results[st.id] && results[st.id].confirmed)) main.append(exportSection(g, p));
 
   const first = sts.find(st => !(results[st.id] && results[st.id].confirmed)) || sts[0];
   main.append(h('div.btnrow.left',

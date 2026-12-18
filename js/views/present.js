@@ -33,23 +33,19 @@ function openPresent() {
   return { ov, inner, close };
 }
 
-// Feedback einer Person: Notenbegründung (drei Ebenen, nächstbessere Note) und persönliche Rückmeldung
-export function presentFeedback(name, cfg, fb, explanation) {
+// Feedback einer Person (nur diese eine Person): Kopf und Text, Abschnitte nach Überschriften gegliedert
+export function presentFeedback(head, text, headings = []) {
   const { inner } = openPresent();
-  const kind = id => (id.endsWith('gut') ? 'good' : id.endsWith('arbeiten') ? 'work' : 'tip');
-  const sec = s => h('div.p-sec.' + kind(s.id), h('h3', s.title), h('p', fb[s.id] || ''));
-  const parts = [h('h1', `Feedback für ${name}`)];
-  if (explanation) parts.push(h('section.p-area.p-explain', explanation));
-  parts.push(h('h2.p-heading', 'Persönliche Rückmeldung'));
-  if (cfg.areas) {
-    for (const a of cfg.areas) {
-      const secs = cfg.feedbackSections.filter(s => s.area === a.id);
-      parts.push(h('section.p-area', h('h2', a.label), h('div.p-cols', secs.map(sec))));
-    }
-  } else {
-    parts.push(h('div.p-stack', cfg.feedbackSections.map(sec)));
-  }
-  inner.append(...parts);
+  const blocks = String(text || '').split(/\n\s*\n/).map(b => b.trim()).filter(Boolean);
+  const kind = title => (title === headings[0] ? 'good' : title === headings[1] ? 'work' : title === headings[2] ? 'tip' : 'plain');
+  inner.append(
+    h('h1', head.title),
+    head.grade && h('p.p-lead', h('strong', head.grade)),
+    h('div.p-stack', blocks.map(b => {
+      const [first, ...rest] = b.split('\n');
+      if (headings.includes(first.trim())) return h('div.p-sec.' + kind(first.trim()), h('h3', first.trim()), h('p', rest.join('\n')));
+      return h('div.p-sec.plain', h('p', b));
+    })));
 }
 
 // Bewertungsmaßstab für die Klasse – ohne Schülerdaten

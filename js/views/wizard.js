@@ -1,14 +1,29 @@
-// Zeitraum-Abschluss Person für Person: Vorschlag, Note, Feedback, (PB) Selbsteinschätzung
+// Zeitraum-Abschluss Person für Person: Vorschlag bestätigen oder ändern, Feedback erzeugen, (PB) Selbsteinschätzung
 
 import { h } from '../util.js';
 import { save, subjCfg, isSek2, sortedStudents, studentLabel, findStudent } from '../model.js';
 import { render } from '../nav.js';
 import { openSheet, btn, confirmDialog, toast } from '../ui.js';
-import { scoreOf, ensureRec, fmtPct, weakSek2 } from '../grading.js';
-import { draftFeedback } from '../feedback.js';
-import { evidence, explanationBlock, SEK2_WARN } from '../explain.js';
-import { fmtGrade, studentSummary } from './common.js';
+import { compute, ensureRec, weakSek2 } from '../grading.js';
+import { buildFeedbackText, feedbackHead } from '../feedback.js';
+import { fmtGrade, gradeName, studentSummary, SEK2_WARN } from './common.js';
 import { presentFeedback, presentSelf } from './present.js';
+
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Text kopiert.');
+  } catch {
+    const ta = h('textarea', { style: { position: 'fixed', opacity: '0' } });
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    try { document.execCommand('copy'); toast('Text kopiert.'); } catch { toast('Kopieren nicht möglich.'); }
+    ta.remove();
+  }
+}
+
+export const headText = head => [head.title, head.grade].filter(Boolean).join('\n');
 
 export function openWizard(g, p, startSid) {
   const cfg = subjCfg(g);
@@ -18,79 +33,71 @@ export function openWizard(g, p, startSid) {
   const rec = ensureRec(g, p);
   save();
   const sheet = openSheet('', [], { full: true, onClose: render });
+  const headings = [cfg.feedback.gelungen, cfg.feedback.arbeiten, cfg.feedback.ziel];
 
   const show = () => {
     const sid = order[idx];
     const st = findStudent(g, sid);
-    const sc = scoreOf(g, sid, p);
+    const res = compute(g, sid, p);
     let r = rec.results[sid];
-    if (!r) {
-      r = rec.results[sid] = { confirmed: false, feedback: draftFeedback(g, sid, p) };
-      save();
-    }
+    if (!r) r = rec.results[sid] = { confirmed: false };
     sheet.setTitle(`${studentLabel(st)} · ${p.label} (${idx + 1}/${order.length})`);
-    let grade = r.confirmed ? r.grade : sc.grade;
+    let grade = r.confirmed ? r.grade : res.grade;
 
     // Vorschlag
     const nachweis = h('div');
     let nOpen = false;
     const proposal = h('section.card.proposal',
       h('div.prop-main',
-        h('div', h('small', sc.provisional ? 'Notenvorschlag (vorläufig)' : 'Notenvorschlag'),
-          h('div.big', sc.avg === null ? 'keine gewertete Stunde' : `${fmtPct(Math.round(sc.avg * 10) / 10)} → ${fmtGrade(g, sc.grade)}`)),
-        h('div.muted.small', `Durchschnitt aus ${sc.graded} gewerteten von ${sc.lessons} gezählten Stunden · ${sc.n} bewertende Einträge`),
-        weakSek2(g, sc.grade) && h('p.warnbox', SEK2_WARN),
+        h('div', h('small', res.provisional ? 'Notenvorschlag (vorläufig)' : 'Notenvorschlag'),
+          h('div.big', res.grade === null ? 'keine gewertete Stunde' : gradeName(g, res.grade))),
+        h('div.muted.small', res.grade === null ? '' : `${res.points} Notenpunkte aus ${res.total} gewerteten von ${res.lessons} gezählten Stunden`),
+        weakSek2(g, res.grade) && h('p.warnbox', SEK2_WARN),
         r.confirmed && h('span.tag.ok', `bestätigt: ${fmtGrade(g, r.grade)}`),
-        r.confirmed && r.legacy && h('p.hint', 'Diese Note wurde vor einem Update im älteren Bewertungssystem bestätigt. Erneutes Bestätigen übernimmt den neuen Vorschlag als Vergleichswert.')),
+        r.confirmed && r.legacy && h('p.hint', 'Diese Note wurde vor einem Update im älteren Bewertungssystem bestätigt.')),
       btn('Nachweis anzeigen', e => {
         nOpen = !nOpen;
         e.currentTarget.textContent = nOpen ? 'Nachweis ausblenden' : 'Nachweis anzeigen';
         nachweis.replaceChildren(...(nOpen ? [studentSummary(g, sid, p)] : []));
       }, 'ghost'));
 
-    // Note wählen
+    // Note: Vorschlag bestätigen oder andere Note/Punkte wählen
     const values = sek2 ? Array.from({ length: 16 }, (_, i) => 15 - i) : [1, 2, 3, 4, 5, 6];
-    const reason = h('textarea', { rows: 2, placeholder: 'z. B. besondere Umstände, Krankheit, Entwicklung im Zeitraum' });
+    const reason = h('textarea', { rows: 2, placeholder: 'Begründung der Abweichung – erscheint auch im Feedback' });
     reason.value = r.reason || '';
-    const reasonWrap = h('label.field', h('span', 'Begründung der Abweichung (optional)'), reason);
+    const reasonWrap = h('label.field', h('span', 'Begründung der Abweichung (erforderlich)'), reason);
     const gradeBtns = h('div.grades' + (sek2 ? '.sek2' : ''));
+    const err = h('p.error');
+
+    // Feedback
+    const headBox = h('div.fb-head');
+    const text = h('textarea.fb-text', { rows: 14, onInput: () => { r.textEdited = true; r.text = text.value; save(); } });
+    const regenerate = () => {
+      text.value = buildFeedbackText(g, sid, p, { grade, reason: reason.value.trim(), proposal: res.grade });
+      r.text = text.value;
+      r.textEdited = false;
+      save();
+    };
+    const updateHead = () => {
+      const hd = feedbackHead(g, sid, p, grade);
+      headBox.replaceChildren(h('strong', hd.title), hd.grade ? h('div', hd.grade) : null);
+    };
     const updateGrades = () => {
       for (const b of gradeBtns.children) {
         b.classList.toggle('active', String(grade) === b.dataset.v);
-        b.classList.toggle('proposal', String(sc.grade) === b.dataset.v);
+        b.classList.toggle('proposal', String(res.grade) === b.dataset.v);
       }
-      reasonWrap.hidden = grade === sc.grade;
-      explainBox.replaceChildren(grade === null ? h('p.muted', 'Keine Note.') : explanationBlock(g, grade, belege()));
+      reasonWrap.hidden = grade === res.grade;
+      updateHead();
+      if (autoText()) regenerate();
     };
-    // Belege: bei bestätigten Noten der gespeicherte Stand, sonst aktuell berechnet
-    const belege = () => (r.confirmed && r.belege ? r.belege : evidence(g, sid, p));
-    const explainBox = h('div');
+    // Gespeicherte Texte bestätigter Ergebnisse bleiben unverändert; sonst folgt der Text der Note, bis er bearbeitet wird
+    const autoText = () => !r.confirmed && !r.textEdited;
     for (const n of [...values, null]) {
       gradeBtns.append(h('button.gbtn', { type: 'button', dataset: { v: String(n) }, onClick: () => { grade = n; updateGrades(); } },
         n === null ? 'keine Note' : String(n)));
     }
-
-    // Feedback
-    const fbBox = h('div.fb-edit');
-    const buildFb = () => {
-      fbBox.replaceChildren();
-      let lastArea = null;
-      for (const s of cfg.feedbackSections) {
-        if (s.area && s.area !== lastArea) {
-          lastArea = s.area;
-          fbBox.append(h('h4', (cfg.areas.find(a => a.id === s.area) || {}).label || s.area));
-        }
-        const ta = h('textarea', { rows: 3, onInput: e => { r.feedback[s.id] = e.target.value; save(); } });
-        ta.value = r.feedback[s.id] || '';
-        fbBox.append(h('label.field', h('span', s.title), ta));
-      }
-    };
-    const regen = async () => {
-      if (!await confirmDialog('Feedback neu aus den Bausteinen erzeugen? Eigene Änderungen gehen verloren.', { ok: 'Neu erzeugen' })) return;
-      r.feedback = draftFeedback(g, sid, p);
-      save();
-      buildFb();
-    };
+    reason.addEventListener('input', () => { if (autoText()) regenerate(); });
 
     // PB: Lehrer- und Selbsteinschätzung
     let assess = null;
@@ -115,7 +122,7 @@ export function openWizard(g, p, startSid) {
           h('td.selfval' + (diff ? '.diff' : ''), self ? `${self} – ${scale[self - 1]}` : '–'));
       });
       assess = h('section',
-        h('h3', 'Einschätzung'),
+        h('h3', 'Einschätzung (optional)'),
         h('p.muted.small', scale.map((s, i) => `${i + 1} = ${s}`).join(' · ')),
         h('div.table-wrap', h('table.assess',
           h('thead', h('tr', h('th', 'Bereich'), h('th', 'Lehrkraft'), h('th', 'Selbsteinschätzung'))),
@@ -126,13 +133,14 @@ export function openWizard(g, p, startSid) {
     }
 
     const confirmAndNext = () => {
+      if (grade !== res.grade && !reason.value.trim()) { err.textContent = 'Bei abweichender Note bitte eine Begründung eintragen.'; reason.focus(); return; }
       r.grade = grade;
-      r.reason = grade !== sc.grade ? reason.value.trim() : '';
-      r.proposalPct = sc.avg;
-      r.proposalGrade = sc.grade;
-      r.graded = sc.graded;
-      r.belege = evidence(g, sid, p);
-      for (const k of ['legacy', 'proposal', 'proposalRounded', 'proposalPerLesson', 'points', 'lessons']) delete r[k];
+      r.reason = grade !== res.grade ? reason.value.trim() : '';
+      r.proposalPoints = res.points;
+      r.proposalGrade = res.grade;
+      r.total = res.total;
+      r.text = text.value;
+      for (const k of ['legacy', 'feedback', 'belege', 'proposalPct', 'graded']) delete r[k];
       r.confirmed = true;
       r.confirmedAt = Date.now();
       save();
@@ -147,22 +155,27 @@ export function openWizard(g, p, startSid) {
     sheet.setBody([
       proposal,
       nachweis,
-      h('section', h('h3', sek2 ? 'Notenpunkte' : 'Note'), gradeBtns, reasonWrap),
-      h('section', h('h3', 'Notenbegründung'), h('p.muted.small', 'Passt sich der gewählten Note an. Die Belege werden beim Bestätigen gespeichert.'), explainBox),
+      h('section', h('h3', sek2 ? 'Notenpunkte' : 'Note'), h('p.muted.small', 'Vorschlag bestätigen oder eine andere Note wählen.'), gradeBtns, reasonWrap),
       h('section',
-        h('div.sec-head', h('h3', 'Persönliche Rückmeldung'), btn('Entwurf neu erzeugen', regen, 'ghost small')),
-        h('p.muted.small', 'Entwurf aus Satzbausteinen – frei bearbeitbar. Wird mit der Note gespeichert.'),
-        fbBox),
+        h('div.sec-head', h('h3', 'Feedback'),
+          h('div.btnrow', btn('Neu erzeugen', async () => {
+            if (r.textEdited && !await confirmDialog('Text neu aus den Bausteinen erzeugen? Eigene Änderungen gehen verloren.', { ok: 'Neu erzeugen' })) return;
+            regenerate();
+          }, 'ghost small'),
+          btn('Text kopieren', () => copyText(`${headText(feedbackHead(g, sid, p, grade))}\n\n${text.value}`), 'ghost small'))),
+        h('p.muted.small', 'Automatisch aus Satzbausteinen erzeugt – persönlich, ohne Zahlen. Vor dem Speichern frei bearbeitbar.'),
+        headBox, text),
       assess,
+      err,
       h('div.wiz-foot',
         btn('‹ Vorherige', () => { idx = Math.max(0, idx - 1); show(); }, 'ghost', { disabled: idx === 0 }),
-        btn('Präsentieren', () => presentFeedback(st.vorname, cfg, r.feedback,
-          grade === null ? null : explanationBlock(g, grade, belege(), { forStudent: true })), 'ghost'),
+        btn('Präsentieren', () => presentFeedback(feedbackHead(g, sid, p, grade), text.value, headings), 'ghost'),
         h('span.spacer'),
         btn(r.confirmed ? 'Speichern & weiter ›' : 'Bestätigen & weiter ›', confirmAndNext, 'primary big')),
     ]);
+    if (r.text) text.value = r.text;
+    else if (r.confirmed) regenerate();
     updateGrades();
-    buildFb();
   };
   show();
 }

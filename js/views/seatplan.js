@@ -4,7 +4,7 @@ import { h, uid, today } from '../util.js';
 import { save, sortedStudents, studentLabel } from '../model.js';
 import { render } from '../nav.js';
 import { btn, formDialog, confirmDialog } from '../ui.js';
-import { currentPeriod, scoreOf, dayStatus, redeStats } from '../grading.js';
+import { currentPeriod, compute, dayStatus, redeStats } from '../grading.js';
 import { sel, infoBar, selectionBar, scoreBadge, emptyStudents } from './common.js';
 import { openRateSheet, tapStudent, longStudent } from './rate.js';
 
@@ -70,7 +70,7 @@ export function renderSeatplan(main, g) {
   for (const st of students) {
     const ps = plan.pos[st.id];
     const ds = dayStatus(g, st.id, t);
-    const sc = p ? scoreOf(g, st.id, p) : null;
+    const sc = p ? compute(g, st.id, p) : null;
     const ha = g.entries.find(e => e.sid === st.id && e.cat === 'hausaufgaben' && e.date === t);
     const tile = h('div.seat' + (ds.inactive ? '.inactive' : '') + (sel.ids.has(st.id) ? '.selected' : ''),
       { role: 'button', tabindex: 0, title: studentLabel(st), style: { left: ps.x * U + 'px', top: ps.y * U + 'px', width: tw + 'px', height: th + 'px' } },

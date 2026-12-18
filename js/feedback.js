@@ -1,87 +1,174 @@
-// Feedback-Entwurf aus festen Satzbausteinen (lokal, ohne KI)
+// Feedback aus Satzbausteinen (lokal, ohne KI): persönlich, in der Du-Form, ohne Zahlen.
+// Jeder Satz entspricht einem Rechenschritt des Modells (Grundwert, Zuschläge, Abzüge).
 
-import { subjCfg, findStudent } from './model.js';
-import { catOf, inRange, redeStats } from './grading.js';
+import { S, subjCfg, isSek2, findStudent } from './model.js';
+import { GRADE_WORDS, SUBJECT_NAMES } from './defaults.js';
+import { compute, catOf, keyInfo, freqOf, nextFreq, prevFreq, gradeFromPoints, gradeAsSek1 } from './grading.js';
 
-function fill(text, st, subs = []) {
-  let t = String(text || '');
-  if (!subs.length) t = t.replace(/\s*\(\{subs\}\)/g, '').replace(/\{subs\}/g, '');
-  else t = t.replace(/\{subs\}/g, subs.join(', '));
-  return t.replace(/\{name\}/g, st?.vorname || '');
+const cap = s => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+const word = f => (f ? S.data.settings.freqWords[f] || f : '');
+const fill = (tpl, vars) => cap(String(tpl || '').replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? vars[k] : '')).replace(/\s+/g, ' ').trim());
+const joinList = items => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} und ${items[items.length - 1]}`);
+
+// Kopf: Vorname, Fach, Zeitraum, Note
+export function feedbackHead(g, sid, p, grade, { withGrade = true } = {}) {
+  const st = findStudent(g, sid);
+  const parts = [st ? st.vorname : '', SUBJECT_NAMES[g.fach], p.label];
+  let gradeText = '';
+  if (withGrade && grade !== null && grade !== undefined) {
+    gradeText = isSek2(g) ? `${grade} ${grade === 1 ? 'Punkt' : 'Punkte'} (${GRADE_WORDS[gradeAsSek1(g, grade)]})` : `Note ${grade} (${GRADE_WORDS[grade]})`;
+  }
+  return { title: parts.join(' · '), grade: gradeText };
 }
 
-function collect(g, sid, p) {
+export function officialText(g, grade) {
+  const off = S.data.settings.official;
+  if (grade === null || grade === undefined) return '';
+  if (isSek2(g) && grade === 4 && off.sek2_4) return off.sek2_4;
+  return off[gradeAsSek1(g, grade)] || '';
+}
+
+// Ziel: kleinster Schritt (oder wenige Schritte), der für die nächstbessere Note reicht
+export function goalSteps(g, res) {
   const cfg = subjCfg(g);
-  const stats = {};
-  for (const e of g.entries) {
-    if (e.sid !== sid || !inRange(e.date, p) || !e.sign) continue;
-    const c = catOf(cfg, e.cat);
-    if (!c || c.neutral) continue;
-    const s = stats[c.id] || (stats[c.id] = { c, plus: 0, minus: 0, subs: new Set() });
-    if (e.sign > 0) s.plus++; else s.minus++;
-    if (e.sub) s.subs.add(e.sub);
+  const st = S.data.settings;
+  if (res.points === null) return [];
+  let target;
+  if (isSek2(g)) {
+    if (res.points >= 15) return [];
+    target = res.points + 1;
+  } else {
+    const grade = gradeFromPoints(res.points);
+    if (grade <= 1) return [];
+    target = Number(st.keys.sek1.find(k => k.grade === grade - 1).min);
   }
-  const list = Object.values(stats);
-  const w = s => Math.max(1, Math.abs(Number(s.c.plus) || 0), Math.abs(Number(s.c.minus) || 0));
+  const need = target - 0.5 - res.raw;
+  const cands = [];
+  for (const s of res.steps) {
+    if (s.type === 'abzug' && s.value < 0) {
+      const lower = prevFreq(s.freq);
+      const gain = (lower ? Number(st.deductions[s.severity][lower]) || 0 : 0) - s.value;
+      const info = keyInfo(cfg, s.key);
+      if (gain > 0) cands.push({ gain, text: info.ziel || `Achte auf: ${info.label}.` });
+    }
+  }
+  if (g.fach === 'sport') {
+    const plus = res.steps.find(s => s.type === 'plus');
+    const nf = nextFreq(plus ? plus.freq : null);
+    const cur = plus ? plus.value : 0;
+    let f = nf, gain = 0;
+    while (f && gain <= 0) { gain = (Number(cfg.plusBonus[f]) || 0) - cur; if (gain <= 0) f = nextFreq(f); }
+    if (gain > 0) cands.push({ gain, text: cfg.plusFb.ziel });
+    const grund = res.steps.find(s => s.type === 'grund');
+    const levels = [...catOf(cfg, 'einsatzstufe').levels].sort((a, b) => a.pts - b.pts);
+    const next = levels.find(l => Number(l.pts) > grund.value + 0.01);
+    if (next && next.ziel) cands.push({ gain: Number(next.pts) - grund.value, text: next.ziel });
+  } else {
+    const grund = res.steps.find(s => s.type === 'grund');
+    let f = nextFreq(grund.freq), gain = 0;
+    while (f && gain <= 0) { gain = Number(cfg.baseByFreq[f]) - grund.value; if (gain <= 0) f = nextFreq(f); }
+    if (gain > 0) cands.push({ gain, text: cfg.baseFb.ziel });
+    const q = res.steps.find(s => s.type === 'quality');
+    const qv = q ? q.value : 0;
+    const qNext = qv < Number(cfg.quality.mehrfach) ? Number(cfg.quality.mehrfach) : qv < Number(cfg.quality.haeufigII) ? Number(cfg.quality.haeufigII) : qv < Number(cfg.quality.haeufigIII) ? Number(cfg.quality.haeufigIII) : qv;
+    if (qNext > qv) cands.push({ gain: qNext - qv, text: cfg.qualityFb.ziel });
+    const ex = res.steps.find(s => s.type === 'extra');
+    const exv = ex ? ex.value : 0;
+    const exMax = Math.max(...Object.values(cfg.extraBonus).map(Number));
+    let ef = nextFreq(ex ? ex.freq : null), exGain = 0;
+    while (ef && exGain <= 0) { exGain = (Number(cfg.extraBonus[ef]) || 0) - exv; if (exGain <= 0) ef = nextFreq(ef); }
+    if (exGain > 0 && exv < exMax) cands.push({ gain: exGain, text: cfg.extraFb.ziel });
+    const hasTasks = g.tasks.length > 0;
+    if (hasTasks && !res.steps.some(s => s.type === 'written')) cands.push({ gain: Number(cfg.written.plusBonus) || 0, text: cfg.written.zielPlus });
+  }
+  const valid = cands.filter(c => c.gain > 0);
+  if (!valid.length) return [];
+  const single = valid.filter(c => c.gain >= need).sort((a, b) => a.gain - b.gain)[0];
+  if (single) return [single.text];
+  const out = [];
+  let sum = 0;
+  for (const c of [...valid].sort((a, b) => b.gain - a.gain)) {
+    if (out.includes(c.text)) continue;
+    out.push(c.text);
+    sum += c.gain;
+    if (sum >= need || out.length >= 3) break;
+  }
+  return out;
+}
+
+// Erzeugt die Abschnitte des Feedbacks
+export function feedbackParts(g, sid, p, { grade, reason, proposal } = {}) {
+  const cfg = subjCfg(g);
+  const res = compute(g, sid, p);
+  const shown = grade === undefined ? res.grade : grade;
+  const good = [], work = [];
+
+  if (g.fach === 'sport') {
+    const grund = res.steps.find(s => s.type === 'grund');
+    const stufe = catOf(cfg, 'einsatzstufe');
+    const levels = stufe.levels;
+    const defPts = Number(levels.find(l => l.id === cfg.defaultLevel).pts);
+    if (grund.count) {
+      const nearest = [...levels].sort((a, b) => Math.abs(a.pts - grund.value) - Math.abs(b.pts - grund.value))[0];
+      (grund.value >= defPts ? good : work).push(nearest.fb);
+    }
+    const all = [...stufe.reasons.up.map(r => ({ ...r, up: true })), ...stufe.reasons.down.map(r => ({ ...r, up: false }))];
+    for (const r of all) {
+      const n = grund.reasons[r.id];
+      if (!n) continue;
+      (r.up ? good : work).push(fill(r.fb, { freq: word(freqOf(n, res.total)) }));
+    }
+    for (const x of grund.notes) {
+      const lv = levels.find(l => l.id === x.level);
+      const t = x.note.trim().replace(/([^.!?])$/, '$1.');
+      const sentence = /^(du|dein|dir|dich)\b/i.test(t) ? cap(t) : `Außerdem notiert: ${t}`;
+      ((lv ? Number(lv.pts) : defPts) >= defPts ? good : work).push(sentence);
+    }
+    const plus = res.steps.find(s => s.type === 'plus');
+    if (plus) {
+      const items = Object.entries(plus.cats).sort((a, b) => b[1] - a[1]).map(([k]) => keyInfo(cfg, k).fb).filter(Boolean);
+      good.push(fill(cfg.plusFb.gelungen, { freq: word(plus.freq), liste: joinList(items) }));
+    }
+  } else {
+    const grund = res.steps.find(s => s.type === 'grund');
+    if (grund.freq && grund.freq !== 'vereinzelt') good.push(fill(cfg.baseFb.gelungen, { freq: word(grund.freq) }));
+    else if (res.total) work.push(fill(cfg.baseFb.arbeiten, {}));
+    const q = res.steps.find(s => s.type === 'quality');
+    if (q) good.push(fill(q.kind === 'iii' ? cfg.qualityFb.iii : cfg.qualityFb.ii, { freq: word(q.freq) }));
+    const ex = res.steps.find(s => s.type === 'extra');
+    if (ex) good.push(fill(cfg.extraFb.gelungen, { freq: word(ex.freq) }));
+    if (res.steps.some(s => s.type === 'written')) good.push(fill(cfg.written.fbPlus, {}));
+  }
+  for (const s of res.steps.filter(x => x.type === 'abzug')) {
+    work.push(fill(keyInfo(cfg, s.key).fb, { freq: word(s.freq) }));
+  }
+
+  const frame = cfg.feedback;
+  const goal = goalSteps(g, res);
   return {
-    plus: list.filter(s => s.plus > 0 && s.c.fb?.plus).sort((a, b) => b.plus * w(b) - a.plus * w(a)),
-    minus: list.filter(s => s.minus > 0 && s.c.fb?.minus).sort((a, b) => b.minus * w(b) - a.minus * w(a)),
-    anyMinus: list.some(s => s.minus > 0),
+    res,
+    definition: officialText(g, shown),
+    good: good.length ? good : (res.total ? [frame.nichtsGelungen] : []),
+    work: work.length ? work : (res.total ? [frame.nichtsArbeiten] : []),
+    goal: goal.length ? [frame.zielIntro, ...goal].join(' ') : frame.zielHalten,
+    deviation: shown !== proposal && proposal !== undefined && reason ? fill(frame.abweichung, { begruendung: reason }) : '',
   };
 }
 
-export function draftFeedback(g, sid, p) {
-  const cfg = subjCfg(g);
-  const st = findStudent(g, sid);
-  const G = cfg.fbGeneric;
-  const { plus, minus, anyMinus } = collect(g, sid, p);
-
-  if (g.fach === 'sport') {
-    const gut = plus.slice(0, 3).map(s => fill(s.c.fb.plus, st, [...s.subs]));
-    if (!anyMinus && G.keineMinus) gut.push(fill(G.keineMinus, st));
-    if (!gut.length) gut.push(fill(G.gutLeer, st));
-    const arbeiten = minus.slice(0, 3).map(s => fill(s.c.fb.minus, st, [...s.subs]));
-    if (!arbeiten.length) arbeiten.push(fill(G.arbeitenLeer, st));
-    const tipSrc = minus.find(s => s.c.fb.tip);
-    return { gut: gut.join(' '), arbeiten: arbeiten.join(' '), tipp: fill(tipSrc ? tipSrc.c.fb.tip : G.tipp, st) };
-  }
-
-  // PB: drei Bereiche, jeweils „gut“ und „arbeiten“
-  const out = {};
-  for (const a of cfg.areas) out[a.id] = { gut: [], arbeiten: [] };
-  const area = s => (out[s.c.fb?.area] ? s.c.fb.area : 'beteiligung');
-  for (const s of plus) if (out[area(s)].gut.length < 2) out[area(s)].gut.push(fill(s.c.fb.plus, st, [...s.subs]));
-  for (const s of minus) if (out[area(s)].arbeiten.length < 2) out[area(s)].arbeiten.push(fill(s.c.fb.minus, st, [...s.subs]));
-
-  const rs = redeStats(g, p);
-  const n = rs.counts[sid] || 0;
-  const lv = rs.levels[sid] || { I: 0, II: 0, III: 0 };
-  if (out.inhalt) {
-    if (lv.III >= 1 || lv.II >= 2) out.inhalt.gut.unshift(fill(G.redeAnspruch, st));
-    else if (n >= 2) out.inhalt.arbeiten.unshift(fill(G.redeVertiefen, st));
-  }
-  if (out.beteiligung) {
-    if (n > 0 && n >= rs.avg) out.beteiligung.gut.unshift(fill(G.redeViel, st));
-    else if (n < rs.avg * 0.5 || n === 0) out.beteiligung.arbeiten.unshift(fill(G.redeWenig, st));
-  }
-
-  let wp = 0, wm = 0, wna = 0;
-  for (const t of g.tasks) {
-    if (!inRange(t.date, p)) continue;
-    const r = t.results[sid];
-    if (r === '+') wp++; else if (r === '-') wm++; else if (r === 'na') wna++;
-  }
-  if (out.inhalt) {
-    if (wp > 0 && wp >= wm) out.inhalt.gut.push(fill(G.schriftlichGut, st));
-    if (wm > 0) out.inhalt.arbeiten.push(fill(G.schriftlichArbeiten, st));
-  }
-  if (wna > 0 && out.beteiligung) out.beteiligung.arbeiten.push(fill(G.nichtAbgegeben, st));
-
-  const result = {};
-  for (const a of cfg.areas) {
-    const o = out[a.id];
-    result[a.id + '_gut'] = (o.gut.length ? o.gut : [fill(G[a.id + 'GutLeer'] || '', st)]).join(' ');
-    result[a.id + '_arbeiten'] = (o.arbeiten.length ? o.arbeiten : [fill(G[a.id + 'ArbeitenLeer'] || '', st)]).join(' ');
-  }
-  return result;
+// Text ohne Kopf (der Kopf wird beim Anzeigen/Exportieren aus den Daten gebildet)
+export function buildFeedbackText(g, sid, p, opts = {}) {
+  const f = feedbackParts(g, sid, p, opts);
+  const frame = subjCfg(g).feedback;
+  const blocks = [];
+  if (f.definition) blocks.push(f.definition);
+  blocks.push(`${frame.gelungen}\n${f.good.map(s => `• ${s}`).join('\n')}`);
+  blocks.push(`${frame.arbeiten}\n${f.work.map(s => `• ${s}`).join('\n')}`);
+  blocks.push(`${frame.ziel}\n${f.goal}`);
+  if (f.deviation) blocks.push(f.deviation);
+  return blocks.join('\n\n');
 }
+
+export const isHeading = (g, line) => {
+  const fr = subjCfg(g).feedback;
+  return [fr.gelungen, fr.arbeiten, fr.ziel].includes(line.trim());
+};

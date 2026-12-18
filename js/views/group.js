@@ -8,7 +8,7 @@ import { go, render } from '../nav.js';
 import { topbar, toast } from '../ui.js';
 import { SUBJECT_LABELS, SUBJECT_NAMES } from '../defaults.js';
 import { canUndo, undo, lastUndoLabel } from '../undo.js';
-import { currentPeriod, scoreOf, dayStatus, exemptionInfo, lessonValue, fmtPct } from '../grading.js';
+import { currentPeriod, compute, dayStatus, exemptionInfo, catOf } from '../grading.js';
 import { sel, resetSel, infoBar, selectionBar, scoreBadge, pressable, emptyStudents } from './common.js';
 import { openRateSheet, tapStudent, longStudent } from './rate.js';
 import { renderSeatplan } from './seatplan.js';
@@ -83,7 +83,7 @@ function renderSportList(main, g) {
   rows.sort((a, b) => a.ds.inactive - b.ds.inactive); // stabil: Abwesende/Befreite ans Ende
   const grid = h('div.sgrid');
   for (const { st, ds } of rows) {
-    const sc = p ? scoreOf(g, st.id, p) : null;
+    const sc = p ? compute(g, st.id, p) : null;
     const tags = [];
     if (ds.absent) tags.push(h('span.tag.absent', 'nicht anwesend'));
     if (ds.exempt) {
@@ -91,8 +91,15 @@ function renderSportList(main, g) {
       tags.push(h('span.tag.exempt', `befreit bis ${fmtShort(ds.exempt.extra.bis)}` + (info.excused ? '' : info.overdue ? ' · unentschuldigt' : ' · Attest fehlt')));
     }
     if (ds.limited) tags.push(h('span.tag.limited', 'eingeschränkt'));
-    const lv = p && g.lessons.includes(t) ? lessonValue(g, st.id, t) : null;
-    if (lv && lv.graded && (lv.note || lv.value !== Number(subjCfg(g).start))) tags.push(h('span.tag', { title: 'Stundenwert heute' }, `heute ${fmtPct(lv.value)}${lv.note ? ' · ' + lv.note : ''}`));
+    const cfg = subjCfg(g);
+    const stufe = g.entries.filter(e => e.sid === st.id && e.date === t && e.cat === 'einsatzstufe').pop();
+    if (stufe) {
+      const l = catOf(cfg, 'einsatzstufe').levels.find(x => x.id === stufe.level);
+      if (l) tags.push(h('span.tag', { title: 'Einsatzstufe heute' }, `Einsatz ${l.label}`));
+    }
+    for (const e of g.entries) {
+      if (e.sid === st.id && e.date === t && catOf(cfg, e.cat)?.kind === 'zero') tags.push(h('span.tag.warn', catOf(cfg, e.cat).label));
+    }
     const card = h('div.scard' + (ds.inactive ? '.inactive' : '') + (sel.ids.has(st.id) ? '.selected' : ''),
       { role: 'button', tabindex: 0, 'aria-label': studentLabel(st) },
       h('div.scard-top', h('span.sname', studentLabel(st))),

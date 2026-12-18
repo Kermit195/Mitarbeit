@@ -1,5 +1,6 @@
-// Standard-Konfiguration. Alles hier ist später in den Einstellungen änderbar.
-// Bewertungsmodell (ab Version 3): Stundenwert in Prozent = Startwert + Einträge der Stunde (0–100 %).
+// Standard-Konfiguration. Alles hier ist in den Einstellungen änderbar.
+// Bewertungsmodell (ab Version 4): Häufigkeiten und Notenpunkte.
+// Ergebnis = Grundwert + Zuschläge − Abzüge, gerundet (ab ,5 auf), begrenzt auf 0–15 Notenpunkte.
 
 export const SUBJECT_LABELS = { sport: 'Sport', pb: 'PB' };
 export const SUBJECT_NAMES = { sport: 'Sport', pb: 'Politische Bildung' };
@@ -13,6 +14,12 @@ export const DEFAULT_CLASSES = [
   { name: '11 GK', subjects: ['pb'], sek2: true },
   { name: '12 GK', subjects: ['sport', 'pb'], sek2: true },
 ];
+
+// Häufigkeitsstufen in fester Reihenfolge
+export const FREQ = ['vereinzelt', 'mehrfach', 'haeufig', 'regelmaessig', 'durchgehend'];
+export const FREQ_LABELS = { vereinzelt: 'vereinzelt', mehrfach: 'mehrfach', haeufig: 'häufig', regelmaessig: 'regelmäßig', durchgehend: 'durchgehend' };
+
+export const GRADE_WORDS = { 1: 'sehr gut', 2: 'gut', 3: 'befriedigend', 4: 'ausreichend', 5: 'mangelhaft', 6: 'ungenügend' };
 
 export function defaultSettings() {
   return {
@@ -33,192 +40,170 @@ export function defaultSettings() {
     lastBackup: null,
     lastGroup: {},
     keys: defaultKeys(),
+    freq: defaultFreq(),
+    deductions: defaultDeductions(),
     official: defaultOfficial(),
+    freqWords: defaultFreqWords(),
     subjects: { sport: sportConfig(), pb: pbConfig() },
   };
 }
 
-// ---------- Notenschlüssel (Prozent, jeweils Untergrenze „ab“) ----------
-
+// Sek I: Note ab … Notenpunkten (darunter 6). Sek II zeigt die Punkte direkt.
 export function defaultKeys() {
+  return { sek1: [{ grade: 1, min: 13 }, { grade: 2, min: 10 }, { grade: 3, min: 7 }, { grade: 4, min: 4 }, { grade: 5, min: 1 }] };
+}
+
+// Obergrenzen der Häufigkeitsstufen in % der gewerteten Stunden (darüber: durchgehend).
+// Genau eine Stunde gilt immer als „vereinzelt“.
+export function defaultFreq() {
+  return { vereinzelt: 10, mehrfach: 25, haeufig: 50, regelmaessig: 85 };
+}
+
+export function defaultDeductions() {
   return {
-    sek1: [
-      { grade: 1, min: 96 }, { grade: 2, min: 80 }, { grade: 3, min: 60 }, { grade: 4, min: 45 }, { grade: 5, min: 16 },
-    ],
-    sek2: [95, 90, 85, 80, 75, 70, 65, 60, 55, 50, 45, 40, 33, 27, 20].map((min, i) => ({ pts: 15 - i, min })),
+    leicht: { vereinzelt: 0, mehrfach: -1, haeufig: -3, regelmaessig: -6, durchgehend: -6 },
+    schwer: { vereinzelt: -1, mehrfach: -3, haeufig: -6, regelmaessig: -9, durchgehend: -9 },
   };
 }
 
-export const GRADE_WORDS = { 1: 'sehr gut', 2: 'gut', 3: 'befriedigend', 4: 'ausreichend', 5: 'mangelhaft', 6: 'ungenügend' };
+// Häufigkeitswörter im Feedback (persönlich, ohne Zahlen)
+export function defaultFreqWords() {
+  return { vereinzelt: 'ab und zu', mehrfach: 'mehrfach', haeufig: 'häufig', regelmaessig: 'regelmäßig', durchgehend: 'in fast jeder Stunde' };
+}
 
+// Amtliche Notendefinitionen in der Du-Form (Feedback, Bewertungsmaßstab)
 export function defaultOfficial() {
   return {
-    1: 'Die Leistungen entsprechen den Anforderungen in besonderem Maße.',
-    2: 'Die Leistungen entsprechen den Anforderungen voll.',
-    3: 'Die Leistungen entsprechen den Anforderungen im Allgemeinen.',
-    4: 'Die Leistungen weisen zwar Mängel auf, entsprechen aber im Ganzen noch den Anforderungen.',
-    5: 'Die Leistungen entsprechen den Anforderungen nicht, lassen jedoch erkennen, dass die notwendigen Grundkenntnisse vorhanden sind und die Mängel in absehbarer Zeit behoben werden können.',
-    6: 'Die Leistungen entsprechen den Anforderungen nicht und selbst die Grundkenntnisse sind so lückenhaft, dass die Mängel in absehbarer Zeit nicht behoben werden können.',
-    sek2_4: 'Schwach ausreichend: Die Leistungen weisen Mängel auf und entsprechen den Anforderungen nur noch mit Einschränkungen.',
+    1: 'Deine Leistungen entsprechen den Anforderungen in besonderem Maße.',
+    2: 'Deine Leistungen entsprechen den Anforderungen voll.',
+    3: 'Deine Leistungen entsprechen den Anforderungen im Allgemeinen.',
+    4: 'Deine Leistungen weisen zwar Mängel auf, entsprechen aber im Ganzen noch den Anforderungen.',
+    5: 'Deine Leistungen entsprechen den Anforderungen nicht, lassen aber erkennen, dass die notwendigen Grundlagen vorhanden sind und die Mängel in absehbarer Zeit behoben werden können.',
+    6: 'Deine Leistungen entsprechen den Anforderungen nicht, und selbst die Grundlagen sind so lückenhaft, dass die Mängel in absehbarer Zeit nicht behoben werden können.',
+    sek2_4: 'Deine Leistungen weisen Mängel auf und entsprechen den Anforderungen nur noch mit Einschränkungen.',
+  };
+}
+
+// Feedback-Rahmen (beide Fächer)
+export function defaultFeedbackFrame() {
+  return {
+    gelungen: 'Das ist dir gelungen',
+    arbeiten: 'Daran kannst du arbeiten',
+    ziel: 'Dein Ziel',
+    zielIntro: 'Für die nächstbessere Note:',
+    zielHalten: 'Bleib so dran und halte dieses Niveau.',
+    abweichung: 'Deine Note weicht vom rechnerischen Vorschlag ab: {begruendung}',
+    nichtsGelungen: 'Du hast am Unterricht teilgenommen.',
+    nichtsArbeiten: 'Hier gibt es gerade nichts, woran du besonders arbeiten musst.',
   };
 }
 
 // ---------- Sport ----------
+// effect: 'plus' (Zuschlag) · 'leicht' / 'schwer' (Abzugskategorie) · fb = Feedback-Satz ({freq} = Häufigkeitswort) · ziel = Satz für „Dein Ziel“
 
 export function sportConfig() {
   return {
     periodWeeks: 4,
     thresholds: { haeufung: 3, luecke: 3 },
-    start: 88,
-    protocolCap: 52,
+    defaultLevel: 'befr',
+    legacyLevel: 'gut', // Standard vor dem Update auf Version 4 (Stichtag je Lerngruppe)
+    plusBonus: { vereinzelt: 0, mehrfach: 1, haeufig: 2, regelmaessig: 3, durchgehend: 3 },
+    plusFb: { gelungen: 'Du hast dich {freq} besonders eingebracht: {liste}.', ziel: 'Bring dich noch öfter besonders ein, zum Beispiel in Gesprächsphasen, mit Hilfestellungen oder beim Auf- und Abbau.' },
     sections: [
-      { id: 'neutral', label: 'Wertungsfrei' },
-      { id: 'einsatz', label: 'Einsatz (Standard: gut = 88 %)' },
+      { id: 'anwesenheit', label: 'Anwesenheit' },
+      { id: 'einsatz', label: 'Einsatzstufe (Standard: befriedigend)' },
+      { id: 'abzug', label: 'Organisation und Regeln' },
       { id: 'plus', label: 'Plus' },
-      { id: 'abweichung', label: 'Zusammenkommen, Auf- und Abbau, Regeln' },
-      { id: 'sonder', label: 'Befreiung und Protokoll' },
+      { id: 'sonder', label: 'Bei Sportbefreiung' },
     ],
     cats: [
-      { id: 'abwesend', label: 'Nicht anwesend', section: 'neutral', neutral: true, hint: 'immer entschuldigt, wertungsfrei' },
-      { id: 'befreit', label: 'Sportbefreiung', section: 'neutral', neutral: true, hint: 'mit Attest wertungsfrei; ohne Attest wertungsfrei bis einschließlich der nächsten Sportstunde, danach 0 %' },
-      { id: 'eingeschraenkt', label: 'Eingeschränkte Teilnahme', section: 'neutral', neutral: true, hint: 'wertungsfrei', subs: ['teilweise befreit', 'in der Stunde verletzt'] },
+      { id: 'abwesend', label: 'Nicht anwesend', section: 'anwesenheit', neutral: true, hint: 'immer entschuldigt, wertungsfrei' },
+      { id: 'befreit', label: 'Sportbefreiung', section: 'anwesenheit', neutral: true, hint: 'mit Attest wertungsfrei; ohne Attest wertungsfrei bis einschließlich der nächsten Sportstunde, danach unentschuldigt' },
+      { id: 'eingeschraenkt', label: 'Eingeschränkte Teilnahme', section: 'anwesenheit', neutral: true, hint: 'wertungsfrei', subs: ['teilweise befreit', 'in der Stunde verletzt'] },
       {
-        id: 'einsatzstufe', label: 'Einsatz-Stufe', section: 'einsatz', kind: 'base',
-        hint: 'ersetzt den Startwert der Stunde – nur Abweichungen eintragen',
+        id: 'einsatzstufe', label: 'Einsatzstufe', section: 'einsatz', kind: 'base',
+        hint: 'ohne Eintrag gilt „befriedigend“ – Begründung per Textbaustein oder Freitext',
         levels: [
-          { id: 'gut', label: 'gut', pct: 88, desc: 'Arbeitet in Übungs- und Spielphasen durchgehend engagiert und ohne Aufforderung mit.' },
-          { id: 'befr', label: 'befriedigend', pct: 70, desc: 'Arbeitet überwiegend mit, ist aber zeitweise passiv. Gelegentlich ist eine Aufforderung nötig.' },
-          { id: 'ausr', label: 'ausreichend', pct: 52, desc: 'Ist häufig passiv und steht oft herum. Regelmäßig ist eine Aufforderung nötig.' },
-          { id: 'mang', label: 'mangelhaft', pct: 30, desc: 'Beteiligt sich kaum und nur nach Aufforderung, steht überwiegend herum.' },
-          { id: 'ung', label: 'ungenügend', pct: 8, desc: 'Verweigert die Mitarbeit trotz Aufforderung.' },
+          { id: 'sg', label: 'sehr gut', pts: 14, desc: 'Übt durchgehend konzentriert und ausdauernd, stellt Rückfragen, setzt Korrekturen sofort um und zeigt besonderen Ehrgeiz.', fb: 'Du hast durchgehend konzentriert und ausdauernd geübt, Rückfragen gestellt, Korrekturen sofort umgesetzt und besonderen Ehrgeiz gezeigt.', ziel: 'Übe durchgehend konzentriert und ausdauernd, stell Rückfragen und setze Korrekturen sofort um.' },
+          { id: 'gut', label: 'gut', pts: 11, desc: 'Arbeitet in Übungs- und Spielphasen durchgehend engagiert und ohne Aufforderung mit.', fb: 'Du hast in Übungs- und Spielphasen engagiert und ohne Aufforderung mitgearbeitet.', ziel: 'Arbeite in Übungs- und Spielphasen durchgehend engagiert und ohne Aufforderung mit.' },
+          { id: 'befr', label: 'befriedigend', pts: 8, desc: 'Arbeitet im Allgemeinen mit und erfüllt die Aufgaben der Stunde, ohne besonders hervorzutreten.', fb: 'Du hast im Allgemeinen mitgearbeitet und die Aufgaben der Stunden erfüllt.', ziel: 'Arbeite in jeder Stunde mit und erfülle die Aufgaben, ohne dass du aufgefordert werden musst.' },
+          { id: 'ausr', label: 'ausreichend', pts: 5, desc: 'Ist häufig passiv und steht oft herum. Regelmäßig ist eine Aufforderung nötig.', fb: 'Du warst häufig passiv und musstest regelmäßig aufgefordert werden.', ziel: 'Beteilige dich an den Übungen, statt abzuwarten oder herumzustehen.' },
+          { id: 'mang', label: 'mangelhaft', pts: 2, desc: 'Beteiligt sich kaum und nur nach Aufforderung, steht überwiegend herum.', fb: 'Du hast dich kaum und nur nach Aufforderung beteiligt.', ziel: 'Mach bei den Übungen mit, auch ohne Aufforderung.' },
+          { id: 'ung', label: 'ungenügend', pts: 0, desc: 'Verweigert die Mitarbeit trotz Aufforderung.', fb: 'Du hast die Mitarbeit trotz Aufforderung verweigert.' },
         ],
-        fb: {
-          minus: 'In Übungs- und Spielphasen kannst du noch durchgehender und ohne Aufforderung mitarbeiten.',
-          tip: 'Nimm dir für jede Übungsphase ein kleines persönliches Ziel vor.',
+        reasons: {
+          down: [
+            { id: 'd1', text: 'in Übungsphasen nicht aktiv', fb: 'Du warst {freq} in Übungsphasen nicht aktiv.' },
+            { id: 'd2', text: 'steht häufig herum / wartet ab', fb: 'Du hast {freq} herumgestanden oder abgewartet.' },
+            { id: 'd3', text: 'führt Übungen nur halbherzig oder unvollständig aus', fb: 'Du hast {freq} Übungen nur halbherzig oder unvollständig ausgeführt.' },
+            { id: 'd4', text: 'muss mehrfach aufgefordert werden', fb: 'Du musstest {freq} mehrfach aufgefordert werden.' },
+            { id: 'd5', text: 'hält sich nicht an Übungsanweisungen', fb: 'Du hast dich {freq} nicht an Übungsanweisungen gehalten.' },
+            { id: 'd6', text: 'verlässt ohne Grund die Station', fb: 'Du hast {freq} ohne Grund die Station verlassen.' },
+            { id: 'd7', text: 'weicht Belastung aus, setzt sich ab', fb: 'Du bist {freq} der Belastung ausgewichen.' },
+            { id: 'd8', text: 'beschäftigt sich mit anderen Dingen', fb: 'Du hast dich {freq} mit anderen Dingen beschäftigt.' },
+            { id: 'd9', text: 'lenkt Mitschüler:innen ab', fb: 'Du hast {freq} Mitschüler:innen abgelenkt.' },
+            { id: 'd10', text: 'stört den Unterricht wiederholt', fb: 'Du hast {freq} den Unterricht gestört.' },
+          ],
+          up: [
+            { id: 'u1', text: 'übt konzentriert und ausdauernd', fb: 'Du hast {freq} konzentriert und ausdauernd geübt.' },
+            { id: 'u2', text: 'zeigt durchgehend hohe Anstrengungsbereitschaft', fb: 'Du hast {freq} hohe Anstrengungsbereitschaft gezeigt.' },
+            { id: 'u3', text: 'stellt Rückfragen zur Bewegungsausführung', fb: 'Du hast {freq} Rückfragen zur Bewegungsausführung gestellt.' },
+            { id: 'u4', text: 'setzt Korrekturen sofort um', fb: 'Du hast {freq} Korrekturen sofort umgesetzt.' },
+            { id: 'u5', text: 'übt über die Aufgabe hinaus', fb: 'Du hast {freq} über die Aufgabe hinaus geübt.' },
+            { id: 'u6', text: 'unterstützt Mitschüler:innen beim Üben', fb: 'Du hast {freq} Mitschüler:innen beim Üben unterstützt.' },
+          ],
         },
       },
+      { id: 'unpuenktlich', label: 'Unpünktlich', section: 'abzug', minus: 'leicht', fb: 'Du bist {freq} zu spät gekommen.', ziel: 'Komm pünktlich.' },
       {
-        id: 'einsatz', label: 'Einsatz +', section: 'einsatz', plus: 4,
-        hint: 'besonders engagiert, Rückfragen, ehrgeizig',
-        fb: { plus: 'Du arbeitest besonders engagiert mit, fragst nach und willst dich verbessern.' },
-      },
-      {
-        id: 'beteiligung', label: 'Beteiligung in Gesprächsphasen und Erklärungen', section: 'plus', plus: 4,
-        fb: { plus: 'In Gesprächsphasen und bei Erklärungen bist du aufmerksam und beteiligst dich.' },
-      },
-      {
-        id: 'hilfe', label: 'Hilfe und Unterstützung', section: 'plus', plus: 4,
-        hint: 'Hilfestellung, anderen helfen, Verantwortung übernehmen',
-        fb: { plus: 'Du hilfst anderen, gibst Hilfestellung und übernimmst Verantwortung.' },
-      },
-      {
-        id: 'fachlich', label: 'Fachliche Beiträge und Reflexion', section: 'plus', plus: 4,
-        hint: 'Regelkenntnis, Bewegungen beschreiben und beurteilen',
-        fb: { plus: 'Du bringst dein Wissen ein, kennst die Regeln und kannst Bewegungen gut beschreiben und beurteilen.' },
-      },
-      {
-        id: 'fair', label: 'Besonders fair', section: 'plus', plus: 4,
-        fb: { plus: 'Du verhältst dich besonders fair – auch im Wettkampf.' },
-      },
-      {
-        id: 'zusammenkommen', label: 'Zusammenkommen', section: 'abweichung',
+        id: 'zusammenkommen', label: 'Zusammenkommen', section: 'abzug',
         levels: [
-          { id: 'plus', label: '+', pct: 4 },
-          { id: 'laenger', label: 'braucht länger', pct: -4 },
-          { id: 'lange', label: 'stets sehr lange', pct: -8 },
+          { id: 'plus', label: '+', effect: 'plus', fb: 'beim zügigen Zusammenkommen' },
+          { id: 'laenger', label: 'braucht länger', effect: 'leicht', fb: 'Du hast {freq} länger gebraucht, um zusammenzukommen.', ziel: 'Komm beim Sammeln zügig zusammen.' },
+          { id: 'lange', label: 'stets sehr lange', effect: 'schwer', fb: 'Du hast {freq} sehr lange gebraucht, um zusammenzukommen.', ziel: 'Komm beim Sammeln zügig zusammen.' },
         ],
-        fb: {
-          plus: 'Wenn wir uns sammeln, bist du schnell da.',
-          minus: 'Wenn wir uns sammeln, kannst du noch zügiger dazukommen.',
-          tip: 'Reagiere sofort auf das Signal zum Sammeln.',
-        },
       },
       {
-        id: 'aufbau', label: 'Auf- und Abbau', section: 'abweichung',
+        id: 'aufbau', label: 'Auf- und Abbau', section: 'abzug',
         levels: [
-          { id: 'plus', label: '+', pct: 4 },
-          { id: 'laenger', label: 'braucht länger', pct: -4 },
-          { id: 'nicht', label: 'beteiligt sich nicht', pct: -8 },
+          { id: 'plus', label: '+', effect: 'plus', fb: 'beim Auf- und Abbau' },
+          { id: 'laenger', label: 'braucht länger', effect: 'leicht', fb: 'Du hast beim Auf- und Abbau {freq} länger gebraucht.', ziel: 'Pack beim Auf- und Abbau zügig mit an.' },
+          { id: 'nicht', label: 'beteiligt sich nicht', effect: 'schwer', fb: 'Du hast dich {freq} nicht am Auf- und Abbau beteiligt.', ziel: 'Beteilige dich am Auf- und Abbau.' },
         ],
-        fb: {
-          plus: 'Beim Auf- und Abbau packst du mit an.',
-          minus: 'Beim Auf- und Abbau kannst du dich noch mehr einbringen.',
-          tip: 'Übernimm beim nächsten Aufbau freiwillig eine Station.',
-        },
       },
       {
-        id: 'unfair', label: 'Unfairness', section: 'abweichung',
-        levels: [
-          { id: 'n', label: 'Unfairness', pct: -4 },
-          { id: 's', label: 'schwer', pct: -10 },
-        ],
-        fb: {
-          minus: 'Achte darauf, fair zu bleiben und respektvoll mit anderen umzugehen, auch wenn es mal nicht so läuft.',
-          tip: 'Gratuliere nach einem Spiel bewusst einmal dem anderen Team oder lobe eine gute Aktion.',
-        },
-      },
-      {
-        id: 'stoerung', label: 'Störung', section: 'abweichung', minus: -4,
+        id: 'stoerung', label: 'Störung', section: 'abzug', minus: 'leicht',
         subs: ['Nebengespräche', 'Ablenkung', 'unsachgemäßer Umgang mit Material'],
-        fb: {
-          minus: 'Versuche, Störungen zu vermeiden ({subs}), damit alle gut lernen können.',
-          tip: 'Hör bei Erklärungen bewusst zu und such dir einen Platz, an dem du dich gut konzentrieren kannst.',
-        },
+        fb: 'Du hast {freq} den Unterricht gestört.', ziel: 'Vermeide Störungen.',
       },
       {
-        id: 'unpuenktlich', label: 'Unpünktlich', section: 'abweichung', minus: -4,
-        fb: { minus: 'Komm pünktlich und umgezogen in die Halle.', tip: 'Plane für das Umziehen ein paar Minuten mehr ein.' },
-      },
-      {
-        id: 'schmuck', label: 'Schmuck nicht abgelegt', section: 'abweichung', minus: -4,
-        fb: { minus: 'Leg deinen Schmuck vor der Stunde ab.', tip: 'Nimm Schmuck schon in der Umkleide ab.' },
-      },
-      {
-        id: 'vergessen', label: 'Sportsachen vergessen', section: 'abweichung', kind: 'zero',
-        hint: 'Stunde = 0 % (mit Protokoll höchstens 52 %)',
-        fb: { minus: 'Bring deine Sportsachen vollständig mit.', tip: 'Pack deine Sporttasche schon am Vorabend.' },
-      },
-      {
-        id: 'naegel', label: 'Fingernägel zu lang', section: 'abweichung', kind: 'zero',
-        hint: 'Stunde = 0 % (mit Protokoll höchstens 52 %)',
-        fb: { minus: 'Achte darauf, dass deine Fingernägel kurz sind.', tip: 'Kürze deine Fingernägel vor dem Sporttag.' },
-      },
-      {
-        id: 'passivaufgabe', label: 'Hatte passive Aufgabe', section: 'sonder', kind: 'passive',
-        hint: 'nur bei Befreiung: Stunde wird gewertet, Start bei 88 %',
-      },
-      {
-        id: 'protokoll', label: 'Protokoll bewerten', section: 'sonder', kind: 'protocol',
-        hint: 'freiwillig; zählt zur Stunde, in der es geschrieben wurde',
+        id: 'unfair', label: 'Unfairness', section: 'abzug',
         levels: [
-          { id: 'sg', label: 'sehr gut', pct: 100 },
-          { id: 'g', label: 'gut', pct: 88 },
-          { id: 'b', label: 'befriedigend', pct: 70 },
-          { id: 'a', label: 'ausreichend', pct: 52 },
-          { id: 'm', label: 'mangelhaft', pct: 30 },
+          { id: 'n', label: 'Unfairness', effect: 'leicht', fb: 'Du hast dich {freq} unfair verhalten.', ziel: 'Bleib fair, auch wenn es mal nicht so läuft.' },
+          { id: 's', label: 'schwer', effect: 'schwer', fb: 'Du hast dich {freq} grob unfair verhalten.', ziel: 'Bleib fair, auch wenn es mal nicht so läuft.' },
         ],
       },
-      { id: 'notiz', label: 'Notiz (aus älterer Version)', section: 'neutral', neutral: true, kind: 'notiz', hidden: true },
+      { id: 'schmuck', label: 'Schmuck nicht abgelegt', section: 'abzug', minus: 'leicht', fb: 'Du hast {freq} deinen Schmuck nicht abgelegt.', ziel: 'Leg deinen Schmuck vor der Stunde ab.' },
+      { id: 'vergessen', label: 'Sportsachen vergessen', section: 'abzug', kind: 'zero', minus: 'schwer', hint: 'schwere Abzugskategorie; zählt nicht zum Einsatz-Durchschnitt', fb: 'Du hast {freq} deine Sportsachen vergessen.', ziel: 'Bring deine Sportsachen immer vollständig mit.' },
+      { id: 'naegel', label: 'Fingernägel zu lang', section: 'abzug', kind: 'zero', minus: 'schwer', hint: 'schwere Abzugskategorie; zählt nicht zum Einsatz-Durchschnitt', fb: 'Du konntest {freq} wegen zu langer Fingernägel nicht teilnehmen.', ziel: 'Achte darauf, dass deine Fingernägel kurz sind.' },
+      { id: 'beteiligung', label: 'Beteiligung in Gesprächsphasen und Erklärungen', section: 'plus', plus: true, fb: 'in Gesprächsphasen und bei Erklärungen' },
+      { id: 'hilfe', label: 'Hilfe und Unterstützung', section: 'plus', plus: true, hint: 'Hilfestellung, anderen helfen, Verantwortung übernehmen', fb: 'mit Hilfe und Unterstützung für andere' },
+      { id: 'fachlich', label: 'Fachliche Beiträge und Reflexion', section: 'plus', plus: true, hint: 'Regelkenntnis, Bewegungen beschreiben und beurteilen', fb: 'mit fachlichen Beiträgen' },
+      { id: 'fair', label: 'Besonders fair', section: 'plus', plus: true, fb: 'durch besondere Fairness' },
+      { id: 'passivaufgabe', label: 'Hatte passive Aufgabe', section: 'sonder', kind: 'passive', neutral: true, hint: 'Stunde wird gewertet (Standardstufe, Einträge wie sonst)' },
+      { id: 'notiz', label: 'Notiz (aus älterer Version)', section: 'anwesenheit', neutral: true, kind: 'notiz', hidden: true },
     ],
+    // Pseudo-Kategorie, die die App selbst bildet
+    unexcused: { label: 'Unentschuldigte Befreiung', effect: 'schwer', fb: 'Du hast {freq} ohne Attest am Sportunterricht nicht teilgenommen.', ziel: 'Reiche bei einer Befreiung rechtzeitig ein Attest ein.' },
     gradeDesc: {
-      1: 'Arbeitet in jeder Stunde durchgehend engagiert mit und sticht regelmäßig in mehreren Bereichen heraus, zum Beispiel bei Einsatz, Auf- und Abbau, in Gesprächsphasen oder bei Hilfestellungen. Ist stets pünktlich, vollständig ausgerüstet und fair.',
+      1: 'Arbeitet in jeder Stunde durchgehend engagiert mit und sticht regelmäßig in mehreren Bereichen heraus. Ist stets pünktlich, vollständig ausgerüstet und fair.',
       2: 'Arbeitet durchgehend engagiert und ohne Aufforderung mit, kommt zügig zusammen und beteiligt sich am Auf- und Abbau. Ist zuverlässig ausgerüstet und fair.',
-      3: 'Arbeitet überwiegend mit, ist aber zeitweise passiv oder braucht gelegentlich eine Aufforderung. Vereinzelt fehlt Sportzeug oder es kommt zu Verzögerungen und Störungen.',
-      4: 'Ist häufig passiv oder muss regelmäßig aufgefordert werden. Wiederholt kommt es zu Verzögerungen, Störungen oder fehlendem Sportzeug. Die Mitarbeit ist in Ansätzen erkennbar.',
+      3: 'Arbeitet im Allgemeinen mit und erfüllt die Aufgaben, ist aber zeitweise passiv oder braucht gelegentlich eine Aufforderung.',
+      4: 'Ist häufig passiv oder muss regelmäßig aufgefordert werden. Wiederholt kommt es zu Verzögerungen, Störungen oder fehlendem Sportzeug.',
       5: 'Beteiligt sich nur selten und nach Aufforderung. Häufig fehlendes Sportzeug, Unpünktlichkeit oder Störungen beeinträchtigen den Unterricht.',
       6: 'Verweigert die Mitarbeit trotz Aufforderung oder nimmt wegen fehlenden Sportzeugs oder unentschuldigter Fehlzeiten überwiegend nicht teil.',
     },
-    feedbackSections: [
-      { id: 'gut', title: 'Das läuft schon gut' },
-      { id: 'arbeiten', title: 'Daran kannst du arbeiten' },
-      { id: 'tipp', title: 'Tipp für die nächsten 4 Wochen' },
-    ],
-    fbGeneric: {
-      gutLeer: 'Du bist im Sportunterricht dabei und machst mit.',
-      keineMinus: 'Du hältst dich zuverlässig an unsere Regeln.',
-      arbeitenLeer: 'Hier gibt es gerade nichts Besonderes – mach weiter so!',
-      tipp: 'Probiere in den nächsten 4 Wochen, dich noch öfter aktiv einzubringen, zum Beispiel mit Fragen oder Tipps für andere.',
-    },
+    feedback: defaultFeedbackFrame(),
   };
 }
 
@@ -228,15 +213,38 @@ export function pbConfig() {
   return {
     periodWeeks: 9,
     thresholds: { haeufung: 3, luecke: 3 },
-    start: { sek1: 65, sek2: 60 },
+    // Grundwert aus der Häufigkeit der Stunden mit mindestens einem Beitrag
+    baseByFreq: { keine: 8, vereinzelt: 8, mehrfach: 9, haeufig: 10, regelmaessig: 11, durchgehend: 11 },
+    baseFb: {
+      gelungen: 'Du hast dich {freq} mit Beiträgen am Unterricht beteiligt.',
+      arbeiten: 'Bring dich öfter mit eigenen Beiträgen in den Unterricht ein.',
+      ziel: 'Melde dich öfter mit eigenen Beiträgen.',
+    },
+    // Qualität: Stunden mit mindestens einem Beitrag in AFB II oder III
+    quality: { mehrfach: 1, haeufigII: 2, haeufigIII: 4 },
+    qualityFb: {
+      ii: 'Du hast {freq} Gedanken eingebracht, die über das Wiedergeben hinausgingen.',
+      iii: 'Du hast {freq} eigene Urteile begründet und Stellung bezogen.',
+      ziel: 'Erkläre Zusammenhänge und beziehe begründet Stellung, statt nur wiederzugeben.',
+    },
+    // Weitere Zuschläge: Stunden mit Respekt und Fairness + oder Kommunikation und Zusammenarbeit + (gemeinsam)
+    extraBonus: { vereinzelt: 0, mehrfach: 1, haeufig: 2, regelmaessig: 2, durchgehend: 2 },
+    extraFb: {
+      gelungen: 'Du bist {freq} respektvoll mit anderen umgegangen und hast gut mit ihnen zusammengearbeitet.',
+      ziel: 'Geh noch öfter auf die Beiträge anderer ein und arbeite konstruktiv mit ihnen zusammen.',
+    },
     written: {
-      pct: { '+': 10, o: 0, '-': -5, na: -10 },
       arts: ['Exit-Ticket', 'Arbeitsblatt', 'Sonstiges'],
+      plusBonus: 1, // überwiegend „+“ (mehr als die Hälfte der Aufgaben)
+      fbPlus: 'Deine schriftlichen Aufgaben waren überwiegend gelungen.',
+      minus: { label: 'Schriftliche Aufgaben „−“ / nicht abgegeben', effect: 'leicht', fb: 'Du hast {freq} schriftliche Aufgaben nicht oder nur unzureichend bearbeitet.', ziel: 'Bearbeite schriftliche Aufgaben vollständig und gib sie ab.' },
+      zielPlus: 'Bearbeite schriftliche Aufgaben sorgfältig und vollständig.',
     },
     sections: [
-      { id: 'neutral', label: 'Wertungsfrei' },
-      { id: 'muendlich', label: 'Mündliche Mitarbeit' },
-      { id: 'arbeit', label: 'Hausaufgaben, Material und Arbeitsverhalten' },
+      { id: 'anwesenheit', label: 'Anwesenheit' },
+      { id: 'rede', label: 'Redebeiträge' },
+      { id: 'abzug1', label: 'Störung und Material' },
+      { id: 'weitere', label: 'Hausaufgaben, Zusammenarbeit, Arbeitsverhalten' },
     ],
     areas: [
       { id: 'inhalt', label: 'Inhaltliche Qualität', self: 'Meine Beiträge sind inhaltlich gut und begründet.' },
@@ -245,71 +253,54 @@ export function pbConfig() {
     ],
     selfScale: ['trifft noch nicht zu', 'trifft teilweise zu', 'trifft überwiegend zu', 'trifft voll zu'],
     cats: [
-      { id: 'abwesend', label: 'Nicht anwesend', section: 'neutral', neutral: true, hint: 'immer entschuldigt, wertungsfrei; Hausaufgaben und Schriftliches dieses Tages: „nicht anwesend“' },
+      { id: 'abwesend', label: 'Nicht anwesend', section: 'anwesenheit', neutral: true, hint: 'wertungsfrei; Hausaufgaben und Schriftliches dieses Tages: „nicht anwesend“' },
       {
-        id: 'rede', label: 'Redebeitrag', section: 'muendlich',
-        levels: [
-          { id: 'I', label: 'AFB I', pct: 5 },
-          { id: 'II', label: 'AFB II', pct: 10 },
-          { id: 'III', label: 'AFB III', pct: 15 },
-        ],
+        id: 'rede', label: 'Redebeitrag', section: 'rede',
         hint: 'I wiedergeben · II erklären/analysieren · III beurteilen/Stellung nehmen',
-        fb: { area: 'inhalt' },
+        levels: [
+          { id: 'I', label: 'AFB I', effect: 'beitrag' },
+          { id: 'II', label: 'AFB II', effect: 'beitrag' },
+          { id: 'III', label: 'AFB III', effect: 'beitrag' },
+        ],
       },
       {
-        id: 'respekt', label: 'Respekt und Fairness', section: 'muendlich', plus: 10, minus: -10,
-        fb: {
-          area: 'kommunikation',
-          plus: 'Du gehst respektvoll mit anderen Meinungen um und diskutierst fair.',
-          minus: 'Achte darauf, andere Meinungen zu respektieren und fair zu diskutieren.',
-        },
+        id: 'stoerung', label: 'Störung', section: 'abzug1', minus: 'leicht',
+        subs: ['Nebengespräche', 'Ablenkung', 'Handynutzung', 'Zwischenrufe'],
+        fb: 'Du hast {freq} den Unterricht gestört.', ziel: 'Vermeide Störungen wie Nebengespräche oder Handynutzung.',
       },
       {
-        id: 'kommunikation', label: 'Kommunikation und Zusammenarbeit', section: 'muendlich', plus: 5, minus: -5,
-        subs: ['produktiv in Partner-/Gruppenarbeit', 'geht auf Beiträge anderer ein', 'Präsentation'],
-        fb: {
-          area: 'kommunikation',
-          plus: 'In Partner- und Gruppenarbeit arbeitest du produktiv mit und gehst auf die Beiträge anderer ein.',
-          minus: 'In Partner- und Gruppenarbeit kannst du dich noch stärker einbringen und mehr auf die Beiträge anderer eingehen.',
-        },
+        id: 'material', label: 'Fehlendes Material', section: 'abzug1', minus: 'leicht',
+        subs: ['Lehrbuch fehlt', 'Hefter/Arbeitsmaterial fehlt'],
+        fb: 'Dir hat {freq} Material gefehlt.', ziel: 'Denk an Lehrbuch und Hefter.',
       },
       {
-        id: 'hausaufgaben', label: 'Hausaufgaben', section: 'arbeit', onePerDay: true,
+        id: 'hausaufgaben', label: 'Hausaufgaben', section: 'weitere', onePerDay: true,
         hint: 'ein Eintrag pro Tag – ein neuer ersetzt den alten',
         levels: [
-          { id: '+', label: 'vorgetragen', pct: 10 },
-          { id: 'o', label: 'vorhanden', pct: 0 },
-          { id: '-', label: 'unvollständig/fehlt', pct: -15 },
+          { id: '+', label: 'vorgetragen', effect: 'beitrag' },
+          { id: 'o', label: 'vorhanden' },
+          { id: '-', label: 'unvollständig/fehlt', effect: 'schwer', fb: 'Deine Hausaufgaben waren {freq} unvollständig oder nicht vorhanden.', ziel: 'Erledige deine Hausaufgaben vollständig und zuverlässig.' },
         ],
-        fb: {
-          area: 'beteiligung',
-          plus: 'Du stellst deine Hausaufgaben vor und bringst damit den Unterricht voran.',
-          minus: 'Erledige deine Hausaufgaben vollständig und zuverlässig.',
-        },
       },
       {
-        id: 'material', label: 'Fehlendes Material', section: 'arbeit', minus: -5,
-        subs: ['Lehrbuch fehlt', 'Hefter/Arbeitsmaterial fehlt'],
-        fb: { area: 'beteiligung', minus: 'Denk an dein Material ({subs}).' },
+        id: 'respekt', label: 'Respekt und Fairness', section: 'weitere', plus: true, minus: 'schwer',
+        fb: 'Du bist {freq} respektlos oder unfair mit anderen umgegangen.', ziel: 'Geh respektvoll mit anderen Meinungen um.',
       },
       {
-        id: 'stoerung', label: 'Störung', section: 'arbeit', minus: -5,
-        subs: ['Nebengespräche', 'Ablenkung', 'Handynutzung', 'Zwischenrufe'],
-        fb: { area: 'beteiligung', minus: 'Vermeide Störungen ({subs}), damit du und die anderen konzentriert arbeiten können.' },
+        id: 'kommunikation', label: 'Kommunikation und Zusammenarbeit', section: 'weitere', plus: true, minus: 'leicht',
+        subs: ['produktiv in Partner-/Gruppenarbeit', 'geht auf Beiträge anderer ein', 'Präsentation'],
+        fb: 'Du hast dich {freq} kaum in die Zusammenarbeit eingebracht.', ziel: 'Bring dich in Partner- und Gruppenarbeit aktiv ein.',
       },
       {
-        id: 'arbeitsverhalten', label: 'Arbeitsverhalten', section: 'arbeit', minus: -5,
+        id: 'arbeitsverhalten', label: 'Arbeitsverhalten', section: 'weitere', minus: 'leicht',
         subs: ['beginnt nicht zügig', 'arbeitet zu langsam', 'arbeitet nicht zielgerichtet'],
         hint: 'Standard ist „passt“ – nur bei Abweichung eintragen',
-        fb: { area: 'beteiligung', minus: 'Beginne Aufgaben zügig und arbeite zielgerichtet an ihnen.' },
+        fb: 'Du hast {freq} nicht zügig oder nicht zielgerichtet gearbeitet.', ziel: 'Beginne Aufgaben zügig und arbeite zielgerichtet.',
       },
-      {
-        id: 'unpuenktlich', label: 'Unpünktlich', section: 'arbeit', minus: -5,
-        fb: { area: 'beteiligung', minus: 'Komm pünktlich zum Unterricht.' },
-      },
-      { id: 'notiz', label: 'Notiz (aus älterer Version)', section: 'neutral', neutral: true, kind: 'notiz', hidden: true },
+      { id: 'unpuenktlich', label: 'Unpünktlich', section: 'weitere', minus: 'leicht', fb: 'Du bist {freq} zu spät gekommen.', ziel: 'Komm pünktlich.' },
+      { id: 'notiz', label: 'Notiz (aus älterer Version)', section: 'anwesenheit', neutral: true, kind: 'notiz', hidden: true },
     ],
-    // Fachliche Beschreibung je Note, gegliedert nach den drei Bereichen (Entwurf – bitte prüfen)
+    // Fachliche Beschreibung je Note (Bewertungsmaßstab)
     gradeDesc: {
       inhalt: {
         1: 'Bringt regelmäßig eigenständige, sachlich fundierte Beiträge ein, erklärt Zusammenhänge und beurteilt Sachverhalte begründet (AFB II/III).',
@@ -336,54 +327,12 @@ export function pbConfig() {
         6: 'Verweigert die Zusammenarbeit.',
       },
     },
-    feedbackSections: [
-      { id: 'inhalt_gut', area: 'inhalt', title: 'Das läuft gut' },
-      { id: 'inhalt_arbeiten', area: 'inhalt', title: 'Daran kannst du arbeiten' },
-      { id: 'beteiligung_gut', area: 'beteiligung', title: 'Das läuft gut' },
-      { id: 'beteiligung_arbeiten', area: 'beteiligung', title: 'Daran kannst du arbeiten' },
-      { id: 'kommunikation_gut', area: 'kommunikation', title: 'Das läuft gut' },
-      { id: 'kommunikation_arbeiten', area: 'kommunikation', title: 'Daran kannst du arbeiten' },
-    ],
-    fbGeneric: {
-      redeAnspruch: 'Deine Beiträge sind inhaltlich anspruchsvoll: Du erklärst Zusammenhänge und beziehst begründet Stellung.',
-      redeVertiefen: 'Versuche, deine Beiträge stärker zu begründen und eigene Urteile zu formulieren.',
-      redeViel: 'Du meldest dich regelmäßig und bringst den Unterricht mit deinen Beiträgen voran.',
-      redeWenig: 'Melde dich häufiger – deine Gedanken sind gefragt!',
-      schriftlichGut: 'Deine schriftlichen Arbeiten sind sorgfältig und inhaltlich gelungen.',
-      schriftlichArbeiten: 'Bei schriftlichen Aufgaben kannst du noch genauer und vollständiger arbeiten.',
-      nichtAbgegeben: 'Gib schriftliche Aufgaben bitte vollständig und rechtzeitig ab.',
-      inhaltGutLeer: 'Du arbeitest im Unterricht inhaltlich mit.',
-      inhaltArbeitenLeer: 'Bleib inhaltlich so dran.',
-      beteiligungGutLeer: 'Du bist im Unterricht dabei.',
-      beteiligungArbeitenLeer: 'Hier gibt es gerade nichts Besonderes – weiter so!',
-      kommunikationGutLeer: 'Du arbeitest mit anderen zusammen.',
-      kommunikationArbeitenLeer: 'Bleib offen für die Ideen der anderen.',
-    },
+    feedback: defaultFeedbackFrame(),
   };
 }
-
-export const FB_LABELS = {
-  gutLeer: '„Das läuft gut“, wenn keine Plus-Einträge vorliegen',
-  keineMinus: 'Zusatz bei „Das läuft gut“, wenn keine Minus-Einträge vorliegen',
-  arbeitenLeer: '„Daran kannst du arbeiten“, wenn keine Minus-Einträge vorliegen',
-  tipp: 'Allgemeiner Tipp',
-  redeAnspruch: 'Inhalt gut: Beiträge in AFB II/III',
-  redeVertiefen: 'Inhalt arbeiten: überwiegend AFB I',
-  redeViel: 'Beteiligung gut: Redebeiträge mindestens im Gruppendurchschnitt',
-  redeWenig: 'Beteiligung arbeiten: deutlich weniger Redebeiträge als der Durchschnitt',
-  schriftlichGut: 'Inhalt gut: schriftliche Aufgaben überwiegend +',
-  schriftlichArbeiten: 'Inhalt arbeiten: schriftliche Aufgaben mit −',
-  nichtAbgegeben: 'Beteiligung arbeiten: Aufgaben nicht abgegeben',
-  inhaltGutLeer: 'Inhalt gut (Ersatztext)',
-  inhaltArbeitenLeer: 'Inhalt arbeiten (Ersatztext)',
-  beteiligungGutLeer: 'Beteiligung gut (Ersatztext)',
-  beteiligungArbeitenLeer: 'Beteiligung arbeiten (Ersatztext)',
-  kommunikationGutLeer: 'Kommunikation gut (Ersatztext)',
-  kommunikationArbeitenLeer: 'Kommunikation arbeiten (Ersatztext)',
-};
 
 // Kategorien, die die App selbst benötigt (nicht löschbar)
 export const SYSTEM_CATS = [
   'abwesend', 'befreit', 'eingeschraenkt', 'einsatzstufe', 'vergessen', 'naegel',
-  'passivaufgabe', 'protokoll', 'rede', 'hausaufgaben', 'notiz',
+  'passivaufgabe', 'rede', 'hausaufgaben', 'notiz',
 ];

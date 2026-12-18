@@ -1,10 +1,10 @@
 // Nachweis: Einträge einsehen, bearbeiten, löschen
 
 import { h, fmtDate, fmtShort, weekday } from '../util.js';
-import { save, subjCfg, sortedStudents, studentLabel, findStudent, addLesson } from '../model.js';
+import { save, subjCfg, sortedStudents, studentLabel, findStudent, addLesson, entrySign } from '../model.js';
 import { go, render } from '../nav.js';
 import { formDialog, confirmDialog } from '../ui.js';
-import { periodsOf, currentPeriod, inRange, catOf, entryLabel, entryDelta, levelOf, fmtPct, fmtDelta, exemptionInfo } from '../grading.js';
+import { periodsOf, currentPeriod, inRange, catOf, entryLabel, entryEffect, levelOf, exemptionInfo, EFFECT_LABEL } from '../grading.js';
 import { pushUndo } from '../undo.js';
 import { studentSummary } from './common.js';
 
@@ -47,8 +47,12 @@ export function renderEntries(main, g, v) {
 function extraText(g, e) {
   if (e.cat === 'befreit' && e.extra) {
     const info = exemptionInfo(g, e);
-    const att = e.extra.attest ? 'ja' : e.extra.attestLater ? 'nachgereicht' : info.overdue ? 'nein – unentschuldigt (0 %)' : 'fehlt noch';
+    const att = e.extra.attest ? 'ja' : e.extra.attestLater ? 'nachgereicht' : info.overdue ? 'nein – unentschuldigt' : 'fehlt noch';
     return ` · bis ${fmtDate(e.extra.bis)}, Attest: ${att}`;
+  }
+  if (e.reasons && e.reasons.length) {
+    const r = catOf(subjCfg(g), 'einsatzstufe')?.reasons;
+    if (r) return ` · ${e.reasons.map(id => ([...r.up, ...r.down].find(x => x.id === id) || {}).text || id).join('; ')}`;
   }
   return '';
 }
@@ -56,17 +60,16 @@ function extraText(g, e) {
 function entryRow(g, e, showName) {
   const cfg = subjCfg(g);
   const c = catOf(cfg, e.cat);
-  const d = entryDelta(cfg, e);
+  const eff = entryEffect(cfg, e);
   const kind = e.sign > 0 ? 'plus' : e.sign < 0 ? 'minus' : 'neutral';
-  const sym = !c || c.neutral || c.kind === 'passive' ? '•'
-    : c.kind === 'zero' ? '0 %'
-      : c.kind === 'base' || c.kind === 'protocol' ? fmtPct(Number((levelOf(cfg, e) || {}).pct || 0))
-        : fmtDelta(d);
+  const sym = !c || !eff ? '•'
+    : eff.type === 'base' ? (levelOf(cfg, e) || {}).label?.slice(0, 4) || '•'
+      : eff.type === 'schwer' ? '−−' : eff.type === 'leicht' ? '−' : '+';
   return h('button.entry', { type: 'button', onClick: () => editEntry(g, e) },
     h('span.e-sign.' + kind, sym),
     h('span.e-main',
       showName && h('strong', studentLabel(findStudent(g, e.sid)) + ': '),
-      entryLabel(cfg, e), extraText(g, e),
+      entryLabel(cfg, e), eff && EFFECT_LABEL[eff.type] ? h('small.muted', ` (${EFFECT_LABEL[eff.type]})`) : null, extraText(g, e),
       e.note && h('span.e-note', e.note)),
     h('span.e-meta', e.stunde ? `${e.stunde}. Std.` : ''));
 }
@@ -78,12 +81,17 @@ async function editEntry(g, e) {
     { name: 'date', label: 'Datum', type: 'date', value: e.date, required: true },
     { name: 'stunde', label: 'Stunde', type: 'number', min: 0, max: 12, value: e.stunde || '' },
   ];
-  if (c && !c.levels && !c.kind && Number.isFinite(c.plus) && Number.isFinite(c.minus)) {
-    fields.push({ name: 'sign', label: 'Wertung', type: 'select', options: [['1', fmtDelta(c.plus)], ['-1', fmtDelta(c.minus)]], value: String(e.sign) });
+  if (c && !c.levels && !c.kind && c.plus && c.minus) {
+    fields.push({ name: 'sign', label: 'Wertung', type: 'select', options: [['1', '+ (Zuschlag)'], ['-1', `− (Abzug ${c.minus})`]], value: String(e.sign) });
   }
   if (c && c.levels) {
-    const abs = c.kind === 'base' || c.kind === 'protocol';
-    fields.push({ name: 'level', label: 'Stufe', type: 'select', options: c.levels.map(l => [l.id, `${l.label} (${abs ? fmtPct(Number(l.pct)) : fmtDelta(Number(l.pct))})`]), value: e.level });
+    fields.push({ name: 'level', label: 'Stufe', type: 'select', options: c.levels.map(l => [l.id, c.kind === 'base' ? `${l.label} (${l.pts} P.)` : `${l.label}${l.effect ? ` (${EFFECT_LABEL[l.effect]})` : ''}`]), value: e.level });
+  }
+  const reasonsCfg = c && c.kind === 'base' ? c.reasons : null;
+  if (reasonsCfg) {
+    for (const r of [...reasonsCfg.up, ...reasonsCfg.down]) {
+      fields.push({ name: 'r_' + r.id, label: r.text, type: 'checkbox', value: (e.reasons || []).includes(r.id) });
+    }
   }
   if (c && c.subs && c.subs.length) {
     const subs = c.subs.includes(e.sub) || !e.sub ? c.subs : [...c.subs, e.sub];
@@ -117,9 +125,11 @@ async function editEntry(g, e) {
   if ('sign' in res) e.sign = Number(res.sign);
   if ('level' in res) {
     e.level = res.level;
-    const l = c.levels.find(x => x.id === res.level);
-    const v = l ? Number(l.pct) : 0;
-    e.sign = c.kind === 'base' ? Math.sign(v - Number(cfg.start)) : c.kind === 'protocol' ? 0 : Math.sign(v);
+    e.sign = entrySign(cfg, c, c.levels.find(x => x.id === res.level), e.sign);
+  }
+  if (reasonsCfg) {
+    const ids = [...reasonsCfg.up, ...reasonsCfg.down].filter(r => res['r_' + r.id]).map(r => r.id);
+    if (ids.length) e.reasons = ids; else delete e.reasons;
   }
   addLesson(g, e.date);
   if ('sub' in res) { if (res.sub) e.sub = res.sub; else delete e.sub; }

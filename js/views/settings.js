@@ -8,9 +8,9 @@ import {
 import { go, render } from '../nav.js';
 import { topbar, btn, formDialog, confirmDialog, alertDialog, toast } from '../ui.js';
 import {
-  SUBJECT_NAMES, SUBJECT_ORDER, FB_LABELS, SYSTEM_CATS, GRADE_WORDS, sportConfig, pbConfig, defaultKeys, defaultOfficial,
+  SUBJECT_NAMES, SUBJECT_ORDER, SYSTEM_CATS, GRADE_WORDS, FREQ, FREQ_LABELS, sportConfig, pbConfig,
+  defaultKeys, defaultOfficial, defaultFreq, defaultDeductions, defaultFreqWords,
 } from '../defaults.js';
-import { fmtPct, fmtDelta } from '../grading.js';
 import { scaleView } from '../explain.js';
 import { presentScale } from './present.js';
 import { weakPin } from './pinpad.js';
@@ -60,9 +60,9 @@ export function renderSettings(root) {
   main.append(
     section('Sicherung', backupSection()),
     section('Klassen und Fächer', classesSection()),
-    section('Notenschlüssel und amtliche Definitionen', keysSection()),
-    section('Fach Sport: Startwert, Stufen, Einträge, Beschreibungen', subjectSection('sport')),
-    section('Fach Politische Bildung: Startwert, Einträge, Beschreibungen', subjectSection('pb')),
+    section('Notenschlüssel, Häufigkeiten, Abzüge, Definitionen', keysSection()),
+    section('Fach Sport: Einsatzstufen, Zuschläge, Kategorien, Textbausteine', subjectSection('sport')),
+    section('Fach Politische Bildung: Grundwert, Zuschläge, Kategorien, Textbausteine', subjectSection('pb')),
     section('Allgemein: Sperre, Sicherung, Klingelzeiten', generalSection()),
     section('PIN und Sicherungspasswort', securitySection()),
     section('Schuljahr abschließen', yearEndSection()),
@@ -158,57 +158,115 @@ async function deleteClass(cls) {
 
 // ---------- Fächer ----------
 
+const pts = (v, set, attrs = {}) => numInput(v, x => set(Math.round(x * 10) / 10), { step: 1, ...attrs });
+const effectSelect = (value, onSet, options) => {
+  const s = h('select', { onChange: e => { onSet(e.target.value || undefined); save(); } },
+    options.map(([v, l]) => h('option', { value: v }, l)));
+  s.value = value || '';
+  return s;
+};
+const EFFECT_OPTIONS = [['', 'ohne Wirkung'], ['plus', 'Plus (Zuschlag)'], ['leicht', 'Abzug leicht'], ['schwer', 'Abzug schwer']];
+const freqRow = (obj, label, keys = FREQ) => h('div.points-row',
+  keys.map(k => field(`${label} ${FREQ_LABELS[k]}`, pts(obj[k], v => { obj[k] = v; }))));
+
 function subjectSection(fach) {
   const cfg = S.data.settings.subjects[fach];
   const th = cfg.thresholds;
   const parts = [];
-  const pct = (v, set, attrs = {}) => numInput(v, x => set(Math.round(x * 10) / 10), { step: 1, ...attrs });
 
   parts.push(h('div.btnrow.left', btn('Bewertungsmaßstab anzeigen (Sek I)', () => presentScale(scaleView(fach, false)), 'ghost'),
     btn('Bewertungsmaßstab anzeigen (Sek II)', () => presentScale(scaleView(fach, true)), 'ghost')));
 
-  parts.push(h('h3', 'Startwert der Stunde'));
   if (fach === 'sport') {
-    parts.push(field('Startwert jeder gewerteten Stunde („gut“) in %', pct(cfg.start, v => { cfg.start = v; })));
-    parts.push(field('Höchstwert mit Protokoll bei vergessenen Sportsachen / Fingernägeln in %', pct(cfg.protocolCap, v => { cfg.protocolCap = v; })));
+    const stufe = cfg.cats.find(c => c.id === 'einsatzstufe');
+    parts.push(h('h3', 'Grundwert: Einsatzstufen (Notenpunkte)'));
+    const defSel = h('select', { onChange: e => { cfg.defaultLevel = e.target.value; save(); } }, stufe.levels.map(l => h('option', { value: l.id }, l.label)));
+    defSel.value = cfg.defaultLevel;
+    parts.push(field('Standardstufe (Stunde ohne Einsatz-Eintrag)', defSel));
+    for (const l of stufe.levels) {
+      parts.push(h('details.cat-edit', h('summary', h('span', `${l.label} – ${l.pts} Punkte`), h('small', l.desc || '')),
+        h('div.set-body',
+          field('Bezeichnung', textInput(l.label, v => { if (v) l.label = v; })),
+          field('Notenpunkte', pts(l.pts, v => { l.pts = v; }, { min: 0, max: 15 })),
+          field('Beschreibung (Bewertungsmaßstab)', textArea(l.desc, v => { l.desc = v; }, 2)),
+          field('Feedback-Satz (Du-Form)', textArea(l.fb, v => { l.fb = v; }, 2)),
+          field('Ziel-Satz (wenn diese Stufe die nächstbessere ist)', textArea(l.ziel, v => { l.ziel = v; }, 2)))));
+    }
+    for (const [dir, title] of [['down', 'Textbausteine nach unten'], ['up', 'Textbausteine nach oben']]) {
+      parts.push(h('details.cat-edit', h('summary', h('span', title), h('small', `${stufe.reasons[dir].length} Bausteine · Feedback-Satz mit {freq}`)),
+        h('div.set-body',
+          stufe.reasons[dir].map(r => h('div.points-row',
+            field('Baustein', textInput(r.text, v => { if (v) r.text = v; })),
+            field('Feedback-Satz', textInput(r.fb, v => { r.fb = v; })),
+            h('div.btnrow.left', btn('Entfernen', () => { stufe.reasons[dir] = stufe.reasons[dir].filter(x => x !== r); save(); render(); }, 'ghost danger')))),
+          h('div.btnrow.left', btn('＋ Baustein', () => {
+            stufe.reasons[dir].push({ id: (dir === 'up' ? 'u' : 'd') + uid(), text: 'Neuer Baustein', fb: 'Du hast {freq} …' });
+            save(); render();
+          }, 'ghost')))));
+    }
+    parts.push(h('h3', 'Zuschlag: Stunden mit mindestens einem Plus-Eintrag'));
+    parts.push(freqRow(cfg.plusBonus, 'Zuschlag'));
+    parts.push(field('Feedback-Satz ({freq}, {liste})', textArea(cfg.plusFb.gelungen, v => { cfg.plusFb.gelungen = v; }, 2)));
+    parts.push(field('Ziel-Satz', textArea(cfg.plusFb.ziel, v => { cfg.plusFb.ziel = v; }, 2)));
+    parts.push(h('h3', 'Unentschuldigte Befreiung'));
+    parts.push(h('div.points-row',
+      field('Abzugskategorie', effectSelect(cfg.unexcused.effect, v => { cfg.unexcused.effect = v || 'schwer'; }, EFFECT_OPTIONS.slice(2))),
+      field('Feedback-Satz', textArea(cfg.unexcused.fb, v => { cfg.unexcused.fb = v; }, 2)),
+      field('Ziel-Satz', textArea(cfg.unexcused.ziel, v => { cfg.unexcused.ziel = v; }, 2))));
   } else {
+    parts.push(h('h3', 'Grundwert: Beteiligung (Stunden mit mindestens einem Beitrag)'));
+    parts.push(h('div.points-row', ['keine', ...FREQ].map(k => field(k === 'keine' ? 'keine' : FREQ_LABELS[k], pts(cfg.baseByFreq[k], v => { cfg.baseByFreq[k] = v; }, { min: 0, max: 15 })))));
+    parts.push(field('Feedback-Satz bei mehrfacher oder häufigerer Beteiligung ({freq})', textArea(cfg.baseFb.gelungen, v => { cfg.baseFb.gelungen = v; }, 2)));
+    parts.push(field('Feedback-Satz bei keiner/vereinzelter Beteiligung', textArea(cfg.baseFb.arbeiten, v => { cfg.baseFb.arbeiten = v; }, 2)));
+    parts.push(field('Ziel-Satz', textArea(cfg.baseFb.ziel, v => { cfg.baseFb.ziel = v; }, 2)));
+    parts.push(h('h3', 'Zuschlag Qualität (AFB II/III)'));
     parts.push(h('div.points-row',
-      field('Sek I (Note 3) in %', pct(cfg.start.sek1, v => { cfg.start.sek1 = v; })),
-      field('Sek II (Note 3) in %', pct(cfg.start.sek2, v => { cfg.start.sek2 = v; }))));
-  }
-
-  parts.push(h('h3', 'Schwellen und Zeiträume'));
-  parts.push(field('Häufungshinweis ab dem … gleichen Minus-Eintrag im Zeitraum', numInput(th.haeufung, v => { th.haeufung = Math.max(2, Math.round(v)); }, { min: 2, max: 20 })));
-  parts.push(field('Beobachtungslücke: weniger als … bewertende Einträge im Zeitraum', numInput(th.luecke, v => { th.luecke = Math.max(1, Math.round(v)); }, { min: 1, max: 50 })));
-  parts.push(field('Vorgeschlagene Dauer neuer Zeiträume (Wochen)', numInput(cfg.periodWeeks, v => { cfg.periodWeeks = Math.min(30, Math.max(1, Math.round(v))); }, { min: 1, max: 30 })));
-  if (fach === 'pb') {
-    parts.push(h('h3', 'Schriftliche Aufgaben: Wirkung in %'));
-    const wp = cfg.written.pct;
+      field('mehrfach AFB II/III', pts(cfg.quality.mehrfach, v => { cfg.quality.mehrfach = v; })),
+      field('häufig (oder öfter) AFB II/III', pts(cfg.quality.haeufigII, v => { cfg.quality.haeufigII = v; })),
+      field('häufig (oder öfter) AFB III – statt, nicht zusätzlich', pts(cfg.quality.haeufigIII, v => { cfg.quality.haeufigIII = v; }))));
+    parts.push(field('Feedback-Satz AFB II/III ({freq})', textArea(cfg.qualityFb.ii, v => { cfg.qualityFb.ii = v; }, 2)));
+    parts.push(field('Feedback-Satz AFB III ({freq})', textArea(cfg.qualityFb.iii, v => { cfg.qualityFb.iii = v; }, 2)));
+    parts.push(field('Ziel-Satz', textArea(cfg.qualityFb.ziel, v => { cfg.qualityFb.ziel = v; }, 2)));
+    parts.push(h('h3', 'Zuschlag Respekt und Fairness + / Kommunikation und Zusammenarbeit + (gemeinsam)'));
+    parts.push(freqRow(cfg.extraBonus, 'Zuschlag'));
+    parts.push(field('Feedback-Satz ({freq})', textArea(cfg.extraFb.gelungen, v => { cfg.extraFb.gelungen = v; }, 2)));
+    parts.push(field('Ziel-Satz', textArea(cfg.extraFb.ziel, v => { cfg.extraFb.ziel = v; }, 2)));
+    parts.push(h('h3', 'Schriftliche Aufgaben'));
     parts.push(h('div.points-row',
-      [['+', '+'], ['o', 'o'], ['-', '−'], ['na', 'nicht abgegeben']].map(([k, label]) =>
-        field(label, pct(wp[k], v => { wp[k] = v; })))));
-    parts.push(h('p.muted.small', '„Nicht anwesend“ ist immer wertungsfrei.'));
+      field('Zuschlag bei überwiegend „+“', pts(cfg.written.plusBonus, v => { cfg.written.plusBonus = v; })),
+      field('„−“ und „nicht abgegeben“', effectSelect(cfg.written.minus.effect, v => { cfg.written.minus.effect = v || 'leicht'; }, EFFECT_OPTIONS.slice(2)))));
+    parts.push(field('Feedback-Satz bei überwiegend „+“', textArea(cfg.written.fbPlus, v => { cfg.written.fbPlus = v; }, 2)));
+    parts.push(field('Feedback-Satz bei „−“/nicht abgegeben ({freq})', textArea(cfg.written.minus.fb, v => { cfg.written.minus.fb = v; }, 2)));
     parts.push(field('Arten schriftlicher Aufgaben (eine pro Zeile)', textArea(cfg.written.arts.join('\n'), v => {
       const arts = v.split('\n').map(s => s.trim()).filter(Boolean);
       if (arts.length) cfg.written.arts = arts;
     }, 4)));
   }
 
-  parts.push(h('h3', 'Kategorien, Stufen und Wirkung in %'));
-  parts.push(h('p.muted', 'Zu- und Abschläge gelten für Sek I und Sek II gleich. Änderungen wirken auf alle Zeiträume, deren Noten noch nicht bestätigt sind.'));
-  for (const c of cfg.cats) if (c.kind !== 'notiz') parts.push(catEditor(fach, cfg, c));
+  parts.push(h('h3', 'Kategorien'));
+  parts.push(h('p.muted', 'Wirkung jeder Kategorie, Feedback-Satz ({freq} = Häufigkeitswort) und Ziel-Satz. Änderungen wirken sofort auf alle nicht bestätigten Noten.'));
+  for (const c of cfg.cats) if (c.kind !== 'notiz' && c.kind !== 'base') parts.push(catEditor(fach, cfg, c));
   parts.push(h('div.btnrow.left', btn('＋ Kategorie hinzufügen', () => {
-    const sec = cfg.sections.find(s => s.id !== 'neutral');
-    const step = fach === 'sport' ? 4 : 5;
-    cfg.cats.push({ id: 'c' + uid(), label: 'Neue Kategorie', section: sec.id, plus: step, minus: -step, custom: true, subs: [], fb: fach === 'pb' ? { area: 'beteiligung' } : {} });
+    const sec = fach === 'sport' ? 'abzug' : 'weitere';
+    cfg.cats.push({ id: 'c' + uid(), label: 'Neue Kategorie', section: sec, minus: 'leicht', custom: true, subs: [], fb: 'Bei „Neue Kategorie“ gab es {freq} Abzüge.', ziel: 'Achte auf „Neue Kategorie“.' });
     save();
     render();
   }, 'ghost')));
 
-  parts.push(h('h3', 'Fachliche Notenbeschreibungen'));
-  parts.push(h('p.muted', 'Erscheinen in der Notenbegründung („fachliche Beschreibung“ und „So erreichst du die nächstbessere Note“) und im Bewertungsmaßstab.'));
+  parts.push(h('h3', 'Schwellen und Zeiträume'));
+  parts.push(field('Häufungshinweis ab dem … gleichen Minus-Eintrag im Zeitraum', numInput(th.haeufung, v => { th.haeufung = Math.max(2, Math.round(v)); }, { min: 2, max: 20 })));
+  parts.push(field('Beobachtungslücke: weniger als … bewertende Einträge im Zeitraum', numInput(th.luecke, v => { th.luecke = Math.max(1, Math.round(v)); }, { min: 1, max: 50 })));
+  parts.push(field('Vorgeschlagene Dauer neuer Zeiträume (Wochen)', numInput(cfg.periodWeeks, v => { cfg.periodWeeks = Math.min(30, Math.max(1, Math.round(v))); }, { min: 1, max: 30 })));
+
+  parts.push(h('h3', 'Feedback-Rahmen'));
+  const fr = cfg.feedback;
+  for (const [k, label] of [['gelungen', 'Überschrift „gelungen“'], ['arbeiten', 'Überschrift „arbeiten“'], ['ziel', 'Überschrift „Ziel“'], ['zielIntro', 'Einleitung des Ziels'], ['zielHalten', 'Ziel bei bester Note'], ['abweichung', 'Satz bei abweichender Note ({begruendung})'], ['nichtsGelungen', 'Ersatzsatz „gelungen“'], ['nichtsArbeiten', 'Ersatzsatz „arbeiten“']]) {
+    parts.push(field(label, textInput(fr[k], v => { fr[k] = v; })));
+  }
+
+  parts.push(h('h3', 'Fachliche Notenbeschreibungen (Bewertungsmaßstab)'));
   if (fach === 'sport') {
-    for (const n of [1, 2, 3, 4, 5, 6]) parts.push(field(`Note ${n} (${GRADE_WORDS[n]})`, textArea(cfg.gradeDesc[n], v => { cfg.gradeDesc[n] = v; }, 3)));
+    for (const n of [1, 2, 3, 4, 5, 6]) parts.push(field(`Note ${n} (${GRADE_WORDS[n]})`, textArea(cfg.gradeDesc[n], v => { cfg.gradeDesc[n] = v; }, 2)));
   } else {
     for (const a of cfg.areas) {
       const d = cfg.gradeDesc[a.id] || (cfg.gradeDesc[a.id] = {});
@@ -217,14 +275,8 @@ function subjectSection(fach) {
     }
   }
 
-  parts.push(h('h3', 'Allgemeine Feedback-Bausteine'));
-  parts.push(h('p.muted', 'Platzhalter: {name} = Vorname, {subs} = notierte Unterkategorien.'));
-  for (const k of Object.keys(cfg.fbGeneric)) {
-    parts.push(field(FB_LABELS[k] || k, textArea(cfg.fbGeneric[k], v => { cfg.fbGeneric[k] = v; }, 2)));
-  }
-
   parts.push(h('div.btnrow.left', btn(`${SUBJECT_NAMES[fach]}: alles auf Standard zurücksetzen`, async () => {
-    if (!await confirmDialog('Kategorien, Prozentwerte, Stufen, Beschreibungen, Schwellen und Feedback-Bausteine dieses Fachs auf den Standard zurücksetzen? Einträge bleiben erhalten.', { ok: 'Zurücksetzen', danger: true })) return;
+    if (!await confirmDialog('Stufen, Punktwerte, Kategorien, Textbausteine, Beschreibungen und Schwellen dieses Fachs auf den Standard zurücksetzen? Einträge bleiben erhalten.', { ok: 'Zurücksetzen', danger: true })) return;
     S.data.settings.subjects[fach] = fach === 'sport' ? sportConfig() : pbConfig();
     save();
     render();
@@ -232,98 +284,74 @@ function subjectSection(fach) {
   return parts;
 }
 
-const num = x => Number(String(x).replace(',', '.'));
-
-// Notenschlüssel und amtliche Definitionen (für beide Fächer)
+// Notenschlüssel, Häufigkeiten, Abzüge, Häufigkeitswörter und amtliche Definitionen (beide Fächer)
 function keysSection() {
   const st = S.data.settings;
   const k = st.keys;
-  const pctIn = e => numInput(e.min, v => { e.min = Math.round(v * 10) / 10; }, { step: 1, min: 0, max: 100 });
   const sek1 = h('div.key-grid',
-    [...k.sek1].sort((a, b) => a.grade - b.grade).map(e => field(`Note ${e.grade} ab %`, pctIn(e))),
+    [...k.sek1].sort((a, b) => a.grade - b.grade).map(e => field(`Note ${e.grade} ab Punkten`, numInput(e.min, v => { e.min = Math.round(v); }, { step: 1, min: 0, max: 15 }))),
     h('div.field', h('span', 'Note 6'), h('div.key-below', 'darunter')));
-  const sek2 = h('div.key-grid.sek2',
-    [...k.sek2].sort((a, b) => b.pts - a.pts).map(e => field(`${e.pts} P. ab %`, pctIn(e))),
-    h('div.field', h('span', '0 P.'), h('div.key-below', 'darunter')));
   return [
-    h('p.muted', 'Fester Schlüssel für Sport und PB, nicht relativ zur Klasse. Angegeben ist jeweils die Untergrenze („ab“) des Durchschnitts der gewerteten Stunden.'),
-    h('h4', 'Sek I (Klassen 8–10)'), sek1,
-    h('h4', 'Sek II (11 GK, 12 GK)'), sek2,
+    h('p.muted', 'Intern wird immer in Notenpunkten (0–15) gerechnet: Grundwert + Zuschläge − Abzüge, am Ende gerundet (ab ,5 auf). Sek II zeigt die Punkte, Sek I die Note. Alle Schlüssel nur mit Untergrenzen („ab“).'),
+    h('h4', 'Sek I: Note aus Notenpunkten'), sek1,
+    h('h4', 'Häufigkeitsskala (Obergrenzen in % der gewerteten Stunden; genau eine Stunde = vereinzelt)'),
+    h('div.points-row', ['vereinzelt', 'mehrfach', 'haeufig', 'regelmaessig'].map(f => field(`${FREQ_LABELS[f]} bis %`, numInput(st.freq[f], v => { st.freq[f] = v; }, { step: 1, min: 0, max: 100 })))),
+    h('h4', 'Abzüge je Kategorie (nach Häufigkeit)'),
+    freqRow(st.deductions.leicht, 'leicht'),
+    freqRow(st.deductions.schwer, 'schwer'),
+    h('h4', 'Häufigkeitswörter im Feedback'),
+    h('div.points-row', FREQ.map(f => field(FREQ_LABELS[f], textInput(st.freqWords[f], v => { if (v) st.freqWords[f] = v; })))),
     field('Vorschlag gilt als „vorläufig“, solange weniger als … gewertete Stunden vorliegen',
       numInput(st.minLessons, v => { st.minLessons = Math.min(20, Math.max(1, Math.round(v))); }, { min: 1, max: 20 })),
-    h('h4', 'Amtliche Notendefinitionen'),
+    h('h4', 'Amtliche Notendefinitionen (Du-Form, im Feedback)'),
     [1, 2, 3, 4, 5, 6].map(n => field(`${n} (${GRADE_WORDS[n]})`, textArea(st.official[n], v => { st.official[n] = v; }, 2))),
     field('Sek II, 4 Punkte (schwach ausreichend)', textArea(st.official.sek2_4, v => { st.official.sek2_4 = v; }, 2)),
-    h('div.btnrow.left', btn('Schlüssel und Definitionen auf Standard zurücksetzen', async () => {
-      if (!await confirmDialog('Notenschlüssel Sek I/II und amtliche Definitionen auf den Standard zurücksetzen?', { ok: 'Zurücksetzen', danger: true })) return;
-      st.keys = defaultKeys();
-      st.official = defaultOfficial();
+    h('div.btnrow.left', btn('Auf Standard zurücksetzen', async () => {
+      if (!await confirmDialog('Notenschlüssel, Häufigkeitsskala, Abzugstabelle, Häufigkeitswörter und Definitionen auf den Standard zurücksetzen?', { ok: 'Zurücksetzen', danger: true })) return;
+      Object.assign(st, { keys: defaultKeys(), freq: defaultFreq(), deductions: defaultDeductions(), freqWords: defaultFreqWords(), official: defaultOfficial() });
       save(); render();
     }, 'ghost danger')),
   ];
 }
 
 function catEditor(fach, cfg, c) {
-  const abs = c.kind === 'base' || c.kind === 'protocol';
+  const effOf = x => ({ plus: 'Plus', beitrag: 'Beitrag', leicht: 'leicht', schwer: 'schwer' }[x] || '–');
   const desc = c.neutral ? 'wertungsfrei'
-    : c.kind === 'zero' ? 'Stunde 0 %'
-      : c.kind === 'passive' ? `Stunde wird gewertet (Start ${fmtPct(Number(cfg.start))})`
-        : c.levels ? c.levels.map(l => `${l.label} ${abs ? fmtPct(Number(l.pct)) : fmtDelta(Number(l.pct))}`).join(' · ')
-          : [Number.isFinite(c.plus) && fmtDelta(c.plus), Number.isFinite(c.minus) && fmtDelta(c.minus)].filter(Boolean).join(' / ');
+    : c.levels ? c.levels.map(l => `${l.label}: ${effOf(l.effect)}`).join(' · ')
+      : [c.plus && 'Plus', c.minus && `Abzug ${c.minus}`].filter(Boolean).join(' / ');
   const body = [field('Bezeichnung', textInput(c.label, v => { if (v) c.label = v; }))];
   if (!c.neutral && !c.kind) {
-    body.push(field('Abschnitt im Bewertungsmenü', (() => {
+    body.push(field('Abschnitt im Eintragsmenü', (() => {
       const s = h('select', { onChange: e => { c.section = e.target.value; save(); } },
-        cfg.sections.filter(x => x.id !== 'neutral').map(x => h('option', { value: x.id }, x.label)));
+        cfg.sections.filter(x => x.id !== 'anwesenheit' && x.id !== 'sonder').map(x => h('option', { value: x.id }, x.label)));
       s.value = c.section;
       return s;
     })()));
   }
-  if (!c.neutral && c.levels) {
-    const lab = abs ? 'Stundenwert in %' : 'Wirkung in %';
+  if (c.levels && c.id !== 'rede') {
     for (const l of c.levels) {
       body.push(h('div.points-row',
-        field(`„${l.label}“: ${lab}`, numInput(l.pct, v => { l.pct = Math.round(v * 10) / 10; }, { step: 1 })),
-        c.kind === 'base' ? field('Beschreibung', textArea(l.desc, v => { l.desc = v; }, 2)) : null));
+        field(`„${l.label}“: Wirkung`, effectSelect(l.effect, v => { l.effect = v; }, c.id === 'hausaufgaben' ? [...EFFECT_OPTIONS.slice(0, 1), ['beitrag', 'zählt als Beitrag'], ...EFFECT_OPTIONS.slice(2)] : EFFECT_OPTIONS)),
+        l.effect === 'leicht' || l.effect === 'schwer' ? field('Feedback-Satz', textInput(l.fb, v => { l.fb = v; })) : (l.effect === 'plus' ? field('Satzteil in der Plus-Liste', textInput(l.fb, v => { l.fb = v; })) : null),
+        l.effect === 'leicht' || l.effect === 'schwer' ? field('Ziel-Satz', textInput(l.ziel, v => { l.ziel = v; })) : null));
     }
-  } else if (!c.neutral && !c.kind) {
-    // leer = diese Richtung gibt es nicht
-    const pctInput = (val, set) => h('input', {
-      type: 'number', step: 1, inputmode: 'decimal', value: Number.isFinite(val) ? val : '', placeholder: '– nicht möglich –',
-      onChange: e => {
-        const raw = String(e.target.value).trim();
-        if (raw === '') set(undefined);
-        else if (Number.isFinite(num(raw))) set(Math.round(num(raw) * 10) / 10);
-        save();
-      },
-    });
+  } else if (!c.neutral && !c.levels) {
     body.push(h('div.points-row',
-      field('Plus in % (leer = kein Plus)', pctInput(c.plus, v => { c.plus = v === undefined ? undefined : Math.abs(v); })),
-      field('Minus in % (leer = kein Minus)', pctInput(c.minus, v => { c.minus = v === undefined ? undefined : -Math.abs(v); }))));
+      c.kind === 'zero' ? null : check('Plus möglich (Zuschlag)', c.plus, v => { c.plus = v || undefined; save(); }),
+      field('Minus', effectSelect(c.minus, v => { c.minus = v; }, [['', 'kein Minus'], ['leicht', 'Abzug leicht'], ['schwer', 'Abzug schwer']]))));
+    if (c.plus && fach === 'sport') body.push(field('Satzteil in der Plus-Liste (z. B. „mit fachlichen Beiträgen“)', textInput(typeof c.fb === 'string' && !c.minus ? c.fb : c.plusFb, v => { if (c.minus) c.plusFb = v; else c.fb = v; })));
+    if (c.minus) {
+      body.push(field('Feedback-Satz bei Abzug ({freq})', textInput(c.fb, v => { c.fb = v; })));
+      body.push(field('Ziel-Satz', textInput(c.ziel, v => { c.ziel = v; })));
+    }
   }
-  if (c.id !== 'abwesend' && c.id !== 'befreit') {
+  if (c.id !== 'abwesend' && c.id !== 'befreit' && c.kind !== 'passive') {
     body.push(field('Unterkategorien (eine pro Zeile, optional)', textArea((c.subs || []).join('\n'), v => {
       c.subs = v.split('\n').map(s => s.trim()).filter(Boolean);
     }, 3)));
   }
-  body.push(field('Hinweis im Bewertungsmenü (optional)', textInput(c.hint, v => { c.hint = v; })));
-  if (!c.neutral) {
-    if (!c.fb) c.fb = {};
-    if (fach === 'pb') {
-      const s = h('select', { onChange: e => { c.fb.area = e.target.value; save(); } }, cfg.areas.map(a => h('option', { value: a.id }, a.label)));
-      s.value = c.fb.area || 'beteiligung';
-      body.push(field('Feedback-Bereich', s));
-    }
-    const hasPlus = c.kind === 'zero' || c.kind === 'protocol' || c.kind === 'passive' ? false
-      : c.levels ? c.levels.some(l => (c.kind === 'base' ? l.pct > cfg.start : l.pct > 0)) : Number.isFinite(c.plus);
-    const hasMinus = c.kind === 'protocol' || c.kind === 'passive' ? false
-      : c.kind === 'zero' ? true
-        : c.levels ? c.levels.some(l => (c.kind === 'base' ? l.pct < cfg.start : l.pct < 0)) : Number.isFinite(c.minus);
-    if (hasPlus && c.id !== 'rede') body.push(field('Feedback-Satz bei Plus', textArea(c.fb.plus, v => { c.fb.plus = v; }, 2)));
-    if (hasMinus) body.push(field('Feedback-Satz bei Minus', textArea(c.fb.minus, v => { c.fb.minus = v; }, 2)));
-    if (fach === 'sport' && hasMinus) body.push(field('Tipp (wenn diese Kategorie am stärksten ins Minus geht)', textArea(c.fb.tip, v => { c.fb.tip = v; }, 2)));
-  }
-  if (c.id !== 'abwesend') body.push(check('Im Bewertungsmenü ausblenden', c.hidden, v => { c.hidden = v; save(); }));
+  body.push(field('Hinweis im Eintragsmenü (optional)', textInput(c.hint, v => { c.hint = v; })));
+  if (c.id !== 'abwesend') body.push(check('Im Eintragsmenü ausblenden', c.hidden, v => { c.hidden = v; save(); }));
   if (!SYSTEM_CATS.includes(c.id) && c.custom) {
     body.push(h('div.btnrow.left', btn('Kategorie löschen', async () => {
       const used = S.data.groups.some(g => g.fach === fach && g.entries.some(e => e.cat === c.id));

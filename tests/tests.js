@@ -1,10 +1,10 @@
-// Tests für Notenberechnung (Stundenwert in Prozent) und Migration v2 → v3.
+// Tests für das Bewertungsmodell (Häufigkeiten und Notenpunkte), das Feedback und die Migration.
 // Läuft nur im Arbeitsspeicher; es werden keine Daten gespeichert.
 
 import { S, newData, getClass, migrate, SCHEMA_VERSION } from '../js/model.js';
-import { scoreOf, lessonValue, gradeFor, weakSek2 } from '../js/grading.js';
-import { nextBetter, evidence } from '../js/explain.js';
-import { uid, addDays, today } from '../js/util.js';
+import { compute, freqOf, weakSek2, lessonInfo } from '../js/grading.js';
+import { buildFeedbackText, goalSteps } from '../js/feedback.js';
+import { uid, addDays } from '../js/util.js';
 
 const results = [];
 function check(name, actual, expected) {
@@ -17,246 +17,258 @@ function check(name, actual, expected) {
 // ---------- Hilfen ----------
 
 S.data = newData();
-const P = { start: '2026-09-01', end: '2026-12-31' };
+const P = { start: '2026-01-01', end: '2026-12-31', label: 'Testzeitraum' };
 
 function fresh(cls, fach) {
   const g = S.data.groups.find(x => x.fach === fach && getClass(x.classId).name === cls);
   Object.assign(g, { students: [{ id: 'a', vorname: 'Alex' }], entries: [], lessons: [], tasks: [], periods: [] });
+  delete g.legacyEinsatzUntil;
   return g;
 }
-const dates = n => Array.from({ length: n }, (_, i) => addDays('2026-09-07', 7 * i));
+const dates = n => Array.from({ length: n }, (_, i) => addDays('2026-02-02', 7 * i));
+const lessons = (g, ds) => { for (const d of ds) if (!g.lessons.includes(d)) g.lessons.push(d); g.lessons.sort(); };
 const add = (g, date, cat, extra = {}) => {
   g.entries.push({ id: uid(), sid: 'a', cat, date, sign: 0, ts: 0, ...extra });
-  if (!g.lessons.includes(date)) { g.lessons.push(date); g.lessons.sort(); }
+  lessons(g, [date]);
 };
-const lessons = (g, ds) => { for (const d of ds) if (!g.lessons.includes(d)) g.lessons.push(d); g.lessons.sort(); };
-const score = g => scoreOf(g, 'a', P);
-
-// ---------- Pflicht-Testfälle Sport (Sek I) ----------
-
-{
-  const g = fresh('8a', 'sport');
-  lessons(g, dates(10));
-  const s = score(g);
-  check('Sport: 10 Stunden „gut“ ohne Einträge → 88 %', s.avg, 88);
-  check('Sport: … → Note 2', s.grade, 2);
-}
-{
-  const g = fresh('8a', 'sport');
-  const ds = dates(10);
-  lessons(g, ds);
-  add(g, ds[3], 'vergessen', { sign: -1 });
-  const s = score(g);
-  check('Sport: 9× gut, 1× Sportsachen vergessen → 79,2 %', s.avg, 79.2);
-  check('Sport: … → Note 3', s.grade, 3);
-}
-{
-  const g = fresh('8a', 'sport');
-  const [d] = dates(1);
-  add(g, d, 'hilfe', { sign: 1 });
-  add(g, d, 'fair', { sign: 1 });
-  check('Sport: Stunde gut + 2 Plus-Einträge → 96 %', lessonValue(g, 'a', d).value, 96);
-  check('Sport: 96 % entspricht Note 1', gradeFor(g, 96), 1);
-}
-{
-  const g = fresh('8a', 'sport');
-  const ds = dates(10);
-  lessons(g, ds);
-  for (const d of ds.slice(5)) add(g, d, 'einsatzstufe', { level: 'ausr', sign: -1 });
-  const s = score(g);
-  check('Sport: 5× gut, 5× Einsatz ausreichend → 70 %', s.avg, 70);
-  check('Sport: … → Note 3', s.grade, 3);
-}
-{
-  const g = fresh('8a', 'sport');
-  const [d] = dates(1);
-  add(g, d, 'vergessen', { sign: -1 });
-  add(g, d, 'protokoll', { level: 'sg' });
-  check('Sport: Sportsachen vergessen + Protokoll sehr gut → 52 %', lessonValue(g, 'a', d).value, 52);
-}
+const run = g => compute(g, 'a', P);
 
 // ---------- Pflicht-Testfälle PB ----------
 
-{
-  const g = fresh('8a', 'pb');
-  lessons(g, dates(6));
-  const s = score(g);
-  check('PB Sek I: keine Einträge → 65 %', s.avg, 65);
-  check('PB Sek I: … → Note 3', s.grade, 3);
+for (const [cls, expected] of [['12 GK', [11, 12, 11, 8, 5]], ['8a', [2, 2, 2, 3, 4]]]) {
+  const sek = cls === '12 GK' ? 'Sek II' : 'Sek I';
+  const ds = dates(12);
+  let g = fresh(cls, 'pb');
+  for (const d of ds) add(g, d, 'rede', { level: 'I', sign: 1 });
+  check(`PB ${sek}: in jeder Stunde AFB I, keine Abzüge`, run(g).grade, expected[0]);
+  add(g, ds[0], 'rede', { level: 'II', sign: 1 });
+  add(g, ds[5], 'rede', { level: 'II', sign: 1 });
+  check(`PB ${sek}: dazu mehrfach AFB II`, run(g).grade, expected[1]);
+  add(g, ds[1], 'stoerung', { sign: -1 });
+  add(g, ds[7], 'stoerung', { sign: -1 });
+  check(`PB ${sek}: dazu mehrfach Störungen (leicht)`, run(g).grade, expected[2]);
+  g = fresh(cls, 'pb');
+  lessons(g, ds);
+  check(`PB ${sek}: keine Beiträge, keine Abzüge`, run(g).grade, expected[3]);
+  for (const d of ds.slice(0, 4)) add(g, d, 'stoerung', { sign: -1 });
+  check(`PB ${sek}: keine Beiträge, häufig Störungen`, run(g).grade, expected[4]);
 }
+
+// ---------- Pflicht-Testfälle Sport ----------
+
 {
-  const g = fresh('8a', 'pb');
-  for (const d of dates(6)) {
-    add(g, d, 'rede', { level: 'II', sign: 1 });
-    add(g, d, 'rede', { level: 'III', sign: 1 });
-  }
-  const s = score(g);
-  check('PB Sek I: jede Stunde AFB II + AFB III → 90 %', s.avg, 90);
-  check('PB Sek I: … → Note 2', s.grade, 2);
+  const ds = dates(12);
+  let g = fresh('8a', 'sport');
+  lessons(g, ds);
+  let r = run(g);
+  check('Sport Sek I: alle Stunden Standard → 8 Punkte', r.points, 8);
+  check('Sport Sek I: … → Note 3', r.grade, 3);
+
+  g = fresh('8a', 'sport');
+  for (const d of ds) add(g, d, 'einsatzstufe', { level: 'gut', sign: 1 });
+  r = run(g);
+  check('Sport Sek I: alle Stunden „gut“ → 11 → 2', [r.points, r.grade], [11, 2]);
+
+  g = fresh('8a', 'sport');
+  for (const d of ds) add(g, d, 'einsatzstufe', { level: 'sg', sign: 1 });
+  r = run(g);
+  check('Sport Sek I: alle Stunden „sehr gut“ → 14 → 1', [r.points, r.grade], [14, 1]);
+
+  g = fresh('8a', 'sport');
+  lessons(g, ds);
+  for (const d of ds.slice(0, 6)) add(g, d, 'einsatzstufe', { level: 'gut', sign: 1 });
+  r = run(g);
+  check('Sport Sek I: 6× „gut“, 6× Standard → Grundwert 9,5', r.raw, 9.5);
+  check('Sport Sek I: … gerundet 10 → Note 2', [r.points, r.grade], [10, 2]);
+
+  g = fresh('8a', 'sport');
+  lessons(g, ds);
+  add(g, ds[0], 'vergessen', { sign: -1 });
+  for (const d of ds.slice(2, 6)) add(g, d, 'hilfe', { sign: 1 });
+  r = run(g);
+  check('Sport Sek I: 11× Standard, 1× Sportsachen vergessen, häufig Plus → 8 + 2 − 1 = 9', r.points, 9);
+  check('Sport Sek I: … → Note 3', r.grade, 3);
+  check('… Plus-Häufigkeit „häufig“', r.steps.find(s => s.type === 'plus').freq, 'haeufig');
+
+  g = fresh('8a', 'sport');
+  lessons(g, ds);
+  add(g, ds[0], 'vergessen', { sign: -1 });
+  add(g, ds[1], 'vergessen', { sign: -1 });
+  for (const d of ds.slice(2, 6)) add(g, d, 'beteiligung', { sign: 1 });
+  r = run(g);
+  check('Sport Sek I: 10× Standard, 2× Sportsachen vergessen, häufig Plus → 8 + 2 − 3 = 7 → 3', [r.points, r.grade], [7, 3]);
+
+  g = fresh('12 GK', 'sport');
+  lessons(g, ds);
+  check('Sport Sek II: alle Stunden Standard → 8 Punkte', run(g).grade, 8);
 }
-{
-  const g = fresh('12 GK', 'pb');
-  lessons(g, dates(6));
-  const s = score(g);
-  check('PB Sek II: keine Einträge → 60 %', s.avg, 60);
-  check('PB Sek II: … → 8 Punkte', s.grade, 8);
-}
+
+// ---------- Häufigkeitsskala ----------
+
+check('Häufigkeit: genau eine Stunde → vereinzelt (auch bei 1 von 4)', freqOf(1, 4), 'vereinzelt');
+check('Häufigkeit: 2 von 20 (10 %) → vereinzelt', freqOf(2, 20), 'vereinzelt');
+check('Häufigkeit: 3 von 20 (15 %) → mehrfach', freqOf(3, 20), 'mehrfach');
+check('Häufigkeit: 5 von 20 (25 %) → mehrfach', freqOf(5, 20), 'mehrfach');
+check('Häufigkeit: 10 von 20 (50 %) → häufig', freqOf(10, 20), 'haeufig');
+check('Häufigkeit: 17 von 20 (85 %) → regelmäßig', freqOf(17, 20), 'regelmaessig');
+check('Häufigkeit: 18 von 20 (90 %) → durchgehend', freqOf(18, 20), 'durchgehend');
+check('Häufigkeit: keine → null', freqOf(0, 20), null);
 
 // ---------- Weitere Fälle ----------
 
 {
+  // Abzugstabelle leicht/schwer
+  const ds = dates(10);
   const g = fresh('8a', 'sport');
-  const [d] = dates(1);
-  for (let i = 0; i < 5; i++) add(g, d, 'hilfe', { sign: 1 });
-  check('Begrenzung: 88 % + 5× 4 % → 100 %', lessonValue(g, 'a', d).value, 100);
-  add(g, d, 'vergessen', { sign: -1 });
-  add(g, d, 'protokoll', { level: 'sg' });
-  add(g, d, 'stoerung', { sign: -1 });
-  check('Protokoll bei vergessenen Sachen: höchstens 52 %, auch mit weiteren Einträgen', lessonValue(g, 'a', d).value, 52);
+  lessons(g, ds);
+  for (const d of ds.slice(0, 5)) add(g, d, 'unpuenktlich', { sign: -1 });
+  for (const d of ds.slice(0, 9)) add(g, d, 'unfair', { level: 's', sign: -1 });
+  const r = run(g);
+  check('Abzug leicht häufig (5/10) → −3, schwer durchgehend (9/10) → −9', r.steps.filter(s => s.type === 'abzug').map(s => s.value).sort(), [-3, -9].sort());
+  check('Ergebnis nie unter 0 Punkten', r.points, 0);
 }
 {
+  // Wertungsfrei vs. gewertet
+  const ds = dates(4);
   const g = fresh('8a', 'sport');
-  const [d] = dates(1);
-  add(g, d, 'vergessen', { sign: -1 });
-  add(g, d, 'protokoll', { level: 'a' });
-  add(g, d, 'stoerung', { sign: -1 });
-  check('Protokoll ausreichend (52 %) − Störung 4 % → 48 %', lessonValue(g, 'a', d).value, 48);
-}
-{
-  const g = fresh('8a', 'sport');
-  const ds = dates(3);
   lessons(g, ds);
   add(g, ds[0], 'abwesend');
   add(g, ds[1], 'eingeschraenkt');
-  const s = score(g);
-  check('Nicht anwesend und eingeschränkte Teilnahme sind wertungsfrei', s.graded, 1);
-  check('… Durchschnitt nur aus der gewerteten Stunde', s.avg, 88);
+  add(g, ds[2], 'befreit', { extra: { bis: ds[2], attest: true } });
+  check('Abwesend, eingeschränkt, Befreiung mit Attest: wertungsfrei', run(g).total, 1);
+  add(g, ds[2], 'passivaufgabe');
+  check('… mit „hatte passive Aufgabe“ wird die Befreiungsstunde gewertet', run(g).total, 2);
 }
 {
-  // Befreiung ohne Attest, Frist (nächste Stunde) vorbei → unentschuldigt 0 % – auch mit Protokoll und passiver Aufgabe
+  // Unentschuldigte Befreiung: gewertete Stunde, schwerer Abzug, nicht im Einsatz-Durchschnitt
+  const ds = dates(6);
   const g = fresh('8a', 'sport');
-  const ds = dates(3);
   lessons(g, ds);
+  for (const d of ds) add(g, d, 'einsatzstufe', { level: 'gut', sign: 1 });
   add(g, ds[0], 'befreit', { extra: { bis: ds[0], attest: false } });
-  add(g, ds[0], 'protokoll', { level: 'sg' });
-  add(g, ds[0], 'passivaufgabe');
-  check('Befreiung ohne Attest nach Fristablauf → 0 % (Protokoll/passive Aufgabe ändern nichts)', lessonValue(g, 'a', ds[0]).value, 0);
+  const r = run(g);
+  check('Unentschuldigte Befreiung zählt als gewertete Stunde', r.total, 6);
+  check('… Einsatz-Durchschnitt ohne diese Stunde (11)', r.steps.find(s => s.type === 'grund').value, 11);
+  check('… schwerer Abzug vereinzelt (−1) → 10', [r.steps.find(s => s.key === 'unentschuldigt').value, r.points], [-1, 10]);
   g.entries.find(e => e.cat === 'befreit').extra.attestLater = true;
-  check('… „Attest nachgereicht“ → wieder wertungsfrei bzw. Protokollwert', lessonValue(g, 'a', ds[0]).value, 100);
+  check('„Attest nachgereicht“ → wieder wertungsfrei, kein Abzug', [run(g).total, run(g).points], [5, 11]);
 }
 {
+  // Stichtag: alte Stunden ohne Einsatz-Eintrag gelten als „gut“
+  const ds = dates(4);
   const g = fresh('8a', 'sport');
-  const t = today();
-  add(g, t, 'befreit', { extra: { bis: t, attest: false } });
-  check('Befreiung ohne Attest innerhalb der Frist → wertungsfrei', lessonValue(g, 'a', t).graded, false);
-  add(g, t, 'passivaufgabe');
-  check('… mit „hatte passive Aufgabe“ → gewertet ab 88 %', lessonValue(g, 'a', t).value, 88);
-}
-{
-  const g = fresh('8a', 'sport');
-  const ds = dates(2);
   lessons(g, ds);
-  add(g, ds[0], 'befreit', { extra: { bis: ds[1], attest: true } });
-  check('Befreiung mit Attest → wertungsfrei', score(g).graded, 0);
-  check('… ohne gewertete Stunde kein Vorschlag', score(g).grade, null);
+  g.legacyEinsatzUntil = ds[1];
+  check('Stichtag: 2× alter Standard „gut“ (11), 2× neuer Standard (8) → 9,5', run(g).raw, 9.5);
 }
 {
-  const g = fresh('8a', 'pb');
-  const [d] = dates(1);
-  add(g, d, 'hausaufgaben', { level: '-', sign: -1 });
-  g.tasks.push({ id: 't', title: 'Exit', date: d, art: 'Exit-Ticket', results: { a: '+' } });
-  check('PB: Hausaufgaben − (−15 %) und Schriftlich + (+10 %) zählen zur Stunde ihres Datums → 60 %', lessonValue(g, 'a', d).value, 60);
-}
-{
-  const g = fresh('8a', 'pb');
-  lessons(g, dates(3));
-  check('Vorläufig unter 4 gewerteten Stunden', score(g).provisional, true);
-  lessons(g, dates(4));
-  check('Nicht mehr vorläufig ab 4 gewerteten Stunden', score(g).provisional, false);
+  // PB: AFB III häufig → +4 (nicht addiert), gemeinsamer Zuschlag Respekt/Kommunikation, schriftlich
+  const ds = dates(10);
+  const g = fresh('12 GK', 'pb');
+  for (const d of ds) add(g, d, 'rede', { level: 'I', sign: 1 });
+  for (const d of ds.slice(0, 4)) add(g, d, 'rede', { level: 'III', sign: 1 });
+  let r = run(g);
+  check('PB: häufig AFB III → +4 (statt +2)', r.steps.find(s => s.type === 'quality').value, 4);
+  add(g, ds[0], 'respekt', { sign: 1 });
+  add(g, ds[1], 'kommunikation', { sign: 1 });
+  add(g, ds[2], 'kommunikation', { sign: 1 });
+  r = run(g);
+  check('PB: Respekt + und Kommunikation + gemeinsam (3/10 → häufig) → +2', r.steps.find(s => s.type === 'extra').value, 2);
+  g.tasks.push({ id: 't1', title: 'A', date: ds[0], art: 'Exit-Ticket', results: { a: '+' } });
+  g.tasks.push({ id: 't2', title: 'B', date: ds[1], art: 'Exit-Ticket', results: { a: '+' } });
+  g.tasks.push({ id: 't3', title: 'C', date: ds[2], art: 'Exit-Ticket', results: { a: 'na' } });
+  r = run(g);
+  check('PB: schriftlich überwiegend + → +1', r.steps.find(s => s.type === 'written').value, 1);
+  check('PB: „nicht abgegeben“ 1 von 3 Aufgaben → leichter Abzug vereinzelt (0)', r.steps.find(s => s.key === 'schriftlich').value, 0);
+  check('PB: Hausaufgaben vorgetragen zählt als Beitrag', (() => { const h = fresh('8a', 'pb'); add(h, ds[0], 'hausaufgaben', { level: '+', sign: 1 }); return run(h).steps[0].count; })(), 1);
 }
 {
   const g = fresh('12 GK', 'pb');
-  check('Sek II: 40 % → 4 Punkte', gradeFor(g, 40), 4);
   check('Sek II: Hinweis bei 4 Punkten', weakSek2(g, 4), true);
   check('Sek II: kein Hinweis bei 5 Punkten', weakSek2(g, 5), false);
-  check('Sek II: unter 20 % → 0 Punkte', gradeFor(g, 19.9), 0);
-  check('Nächstbessere Note zu 8 Punkten: 9 ab 65 %', nextBetter(g, 8), { grade: 9, min: 65 });
+  lessons(g, dates(3));
+  check('Vorläufig unter 4 gewerteten Stunden', run(g).provisional, true);
+  lessons(g, dates(4));
+  check('Nicht mehr vorläufig ab 4 gewerteten Stunden', run(g).provisional, false);
 }
 {
+  // Neuberechnung: geänderte Einstellungen wirken sofort
   const g = fresh('8a', 'sport');
-  check('Grenzen Sek I: 96 → 1, 95,9 → 2, 45 → 4, 44,9 → 5, 15,9 → 6',
-    [96, 95.9, 45, 44.9, 15.9].map(x => gradeFor(g, x)), [1, 2, 4, 5, 6]);
-}
-{
-  const g = fresh('8a', 'sport');
-  const ds = dates(4);
-  lessons(g, ds);
-  add(g, ds[0], 'einsatzstufe', { level: 'befr', sign: -1 });
-  add(g, ds[1], 'hilfe', { sign: 1 });
-  add(g, ds[2], 'unpuenktlich', { sign: -1 });
-  const ev = Object.fromEntries(evidence(g, 'a', P));
-  check('Belege: Einsatz zusammengefasst', ev.Einsatz, '3× gut, 1× befriedigend');
-  check('Belege: Plus und Minus', [ev.Plus, ev.Minus], ['1× Hilfe und Unterstützung', '1× Unpünktlich']);
+  lessons(g, dates(4));
+  const lv = S.data.settings.subjects.sport.cats.find(c => c.id === 'einsatzstufe').levels.find(l => l.id === 'befr');
+  lv.pts = 9;
+  check('Neuberechnung mit geändertem Stufenwert (befriedigend = 9)', run(g).points, 9);
+  lv.pts = 8;
 }
 
-// ---------- Migration v2 → v3 ----------
+// ---------- Feedback ----------
+
+{
+  const ds = dates(12);
+  const g = fresh('8a', 'sport');
+  lessons(g, ds);
+  add(g, ds[0], 'abwesend');
+  add(g, ds[1], 'befreit', { extra: { bis: ds[1], attest: true } });
+  add(g, ds[2], 'unpuenktlich', { sign: -1 });
+  add(g, ds[3], 'unpuenktlich', { sign: -1 });
+  for (const d of ds.slice(4, 8)) add(g, d, 'hilfe', { sign: 1 });
+  add(g, ds[4], 'einsatzstufe', { level: 'gut', sign: 1, reasons: ['u1'] });
+  const text = buildFeedbackText(g, 'a', P);
+  check('Feedback enthält keine Zahlen', /\d/.test(text), false);
+  check('Feedback erwähnt Abwesenheit und Befreiung nicht', /abwesend|anwesend|befrei|Attest/i.test(text), false);
+  check('Feedback nennt Abzug mit Häufigkeitswort', text.includes('Du bist mehrfach zu spät gekommen.'), true);
+  check('Feedback nennt Plus-Einträge', text.includes('Du hast dich häufig besonders eingebracht: mit Hilfe und Unterstützung für andere.'), true);
+  check('Feedback nennt Textbaustein der Einsatzstufe', text.includes('Du hast ab und zu konzentriert und ausdauernd geübt.'), true);
+  check('Feedback enthält amtliche Definition in Du-Form', text.startsWith('Deine Leistungen entsprechen den Anforderungen'), true);
+  check('Ziel wird aus dem Modell abgeleitet', goalSteps(g, compute(g, 'a', P)).length > 0, true);
+  const dev = buildFeedbackText(g, 'a', P, { grade: 2, proposal: 3, reason: 'Du hast im Turnier Verantwortung übernommen.' });
+  check('Abweichende Note: Satz mit Begründung', dev.includes('Deine Note weicht vom rechnerischen Vorschlag ab: Du hast im Turnier Verantwortung übernommen.'), true);
+}
+
+// ---------- Migration v3 → v4 ----------
 
 {
   const d = newData();
-  // Daten in das Format von Version 2 zurückversetzen (nur die für die Migration relevanten Teile)
-  d.schemaVersion = 2;
+  d.schemaVersion = 3;
   d.settings.subjects = {
-    sport: { thresholds: { haeufung: 4, luecke: 2, excuseDays: 7 }, periodWeeks: 4, cats: [{ id: 'respekt', hidden: false }], fbGeneric: { tipp: 'Eigener Tipp' } },
-    pb: { thresholds: { haeufung: 3, luecke: 3 }, written: { points: { '+': 2 }, arts: ['Exit-Ticket', 'Mindmap'] }, cats: [] },
+    sport: { thresholds: { haeufung: 4, luecke: 2 }, periodWeeks: 5, start: 88, cats: [{ id: 'stoerung', hidden: true }], gradeDesc: {} },
+    pb: { thresholds: { haeufung: 3, luecke: 3 }, start: { sek1: 65, sek2: 60 }, written: { pct: {}, arts: ['Exit-Ticket', 'Mindmap'] }, cats: [] },
   };
-  delete d.settings.keys;
+  d.settings.keys = { sek1: [{ grade: 1, min: 96 }], sek2: [] };
   const sport = d.groups.find(g => g.fach === 'sport');
-  const pb = d.groups.find(g => g.fach === 'pb');
-  const e = (cat, sign, extra = {}) => ({ id: uid(), sid: 's', cat, sign, date: '2026-11-03', ts: 0, ...extra });
+  const e = (cat, date, extra = {}) => ({ id: uid(), sid: 's', cat, sign: 0, date, ts: 0, ...extra });
+  sport.lessons = ['2026-11-24', '2026-11-26', '2026-12-01'];
   sport.entries = [
-    e('respekt', 1), e('respekt', -1), e('einsatz', 1), e('einsatz', -1),
-    e('passiv', 1, { level: 'p2' }), e('passiv', 0, { level: 'n0' }), e('passiv', -1, { level: 'm2' }),
-    e('zusammenkommen', 1), e('aufbau', -1),
-    e('material', -1, { sub: 'Sportsachen vergessen' }), e('material', -1, { sub: 'Fingernägel zu lang' }),
-    e('material', -1, { sub: 'Schmuck nicht abgelegt' }), e('material', -1),
-    e('entschuldigung', -1, { note: 'Fehlstunde vom 01.11.2026' }),
-    e('abwesend', 0, { extra: { excuse: 'offen' } }),
-    e('befreit', 0, { extra: { bis: '2026-11-10', attest: false } }),
-    e('stoerung', -1, { sub: 'Nebengespräche' }), e('unpuenktlich', -1), e('beteiligung', 1),
+    e('einsatz', '2026-11-24', { sign: 1 }),
+    e('einsatz', '2026-11-26', { sign: 1 }), e('einsatzstufe', '2026-11-26', { level: 'befr', sign: -1 }),
+    e('einsatzstufe', '2026-12-01', { level: 'gut', sign: 0 }),
+    e('protokoll', '2026-12-01', { level: 'g' }),
+    e('notiz', '2026-11-24', { note: 'Entschuldigung nicht nachgereicht (Version 2) – Fehlstunde vom 01.11.2026' }),
+    e('notiz', '2026-11-26', { note: 'Passive Mitarbeit 0 (Version 2)' }),
+    e('vergessen', '2026-11-24', { sign: -1 }), e('passivaufgabe', '2026-11-26'),
   ];
-  sport.closed = { b1: { label: 'Block 1', start: '2026-10-01', end: '2026-10-31', closedAt: 1, results: { s: { confirmed: true, grade: 2, proposalGrade: 3 } } } };
-  pb.entries = [e('hausaufgaben', 1, { level: '+' }), e('rede', 1, { level: 'III' })];
-  pb.seatplans[0].pos = { s: { x: 1, y: 0 } };
-  delete pb.seatplans[0].scale;
-
+  sport.closed = {
+    b1: { label: 'Block 1', start: '2026-10-01', end: '2026-10-31', closedAt: 1, results: { s: { confirmed: true, grade: 2, feedback: { gut: 'Gut.', arbeiten: 'Pünktlich.' } } } },
+    b2: { label: 'Block 2', start: '2026-11-23', end: '2026-12-20', closedAt: null, results: { s: { confirmed: false, feedback: { gut: 'Entwurf' }, self: { inhalt: 3 } } } },
+  };
   const m = migrate(JSON.parse(JSON.stringify(d)));
   const sg = m.groups.find(g => g.id === sport.id);
-  const map = sg.entries.map(x => [x.cat, x.level || '', x.sign, x.sub || ''].join('|'));
-  check('Migration: Datenformat 3', m.schemaVersion, SCHEMA_VERSION);
-  check('Migration Sport: Zuordnung alt → neu', map, [
-    'fair||1|', 'unfair|n|-1|', 'einsatz||1|', 'einsatzstufe|befr|-1|',
-    'beteiligung||1|', 'notiz||0|', 'einsatzstufe|befr|-1|',
-    'zusammenkommen|plus|1|', 'aufbau|laenger|-1|',
-    'vergessen||-1|', 'naegel||-1|', 'schmuck||-1|', 'vergessen||-1|',
-    'notiz||0|',
-    'abwesend||0|', 'befreit||0|',
-    'stoerung||-1|Nebengespräche', 'unpuenktlich||-1|', 'beteiligung||1|',
+  check('Migration v3→v4: Datenformat', m.schemaVersion, SCHEMA_VERSION);
+  check('Migration: Einträge alt → neu', sg.entries.map(x => `${x.cat}|${x.level || ''}|${x.sign}`), [
+    'einsatzstufe|gut|1', 'einsatzstufe|befr|0', 'einsatzstufe|gut|1', 'notiz||0', 'vergessen||-1', 'passivaufgabe||0',
   ]);
-  check('Migration: Entschuldigungsstatus entfernt', sg.entries.find(x => x.cat === 'abwesend').extra, undefined);
-  check('Migration: alte Befreiung ohne Attest gilt als „Attest nachgereicht“', sg.entries.find(x => x.cat === 'befreit').extra.attestLater, true);
-  check('Migration: Notiz behält alte Bemerkung', sg.entries.filter(x => x.cat === 'notiz')[1].note, 'Entschuldigung nicht nachgereicht (Version 2) – Fehlstunde vom 01.11.2026');
-  check('Migration: bestätigte Note bleibt unverändert (markiert)', [sg.closed.b1.results.s.grade, sg.closed.b1.results.s.legacy], [2, 'v2']);
-  check('Migration: Schwellen übernommen', m.settings.subjects.sport.thresholds, { haeufung: 4, luecke: 2 });
-  check('Migration: eigener Feedback-Baustein übernommen', m.settings.subjects.sport.fbGeneric.tipp, 'Eigener Tipp');
+  check('Migration: „Einsatz +“ mit niedrigerer Stufe gelöscht, Protokoll und Entschuldigungs-Notiz gelöscht', sg.entries.length, 6);
+  check('Migration: Stichtag für alten Einsatz-Standard', sg.legacyEinsatzUntil, '2026-12-01');
+  check('Migration: bestätigte Note bleibt, Feedback als Text', [sg.closed.b1.results.s.grade, sg.closed.b1.results.s.text, sg.closed.b1.results.s.legacy], [2, 'Gut.\n\nPünktlich.', 'v3']);
+  check('Migration: unbestätigter Entwurf verworfen, Selbsteinschätzung bleibt', [sg.closed.b2.results.s.feedback, sg.closed.b2.results.s.self], [undefined, { inhalt: 3 }]);
+  check('Migration: Schwellen, Dauer, ausgeblendete Kategorie übernommen', [m.settings.subjects.sport.thresholds, m.settings.subjects.sport.periodWeeks, m.settings.subjects.sport.cats.find(c => c.id === 'stoerung').hidden], [{ haeufung: 4, luecke: 2 }, 5, true]);
   check('Migration: Aufgabenarten übernommen', m.settings.subjects.pb.written.arts, ['Exit-Ticket', 'Mindmap']);
-  check('Migration: Notenschlüssel ergänzt', m.settings.keys.sek1[0], { grade: 1, min: 96 });
-  const pg = m.groups.find(g => g.id === pb.id);
-  check('Migration PB: Einträge unverändert', pg.entries.map(x => x.cat + x.level), ['hausaufgaben+', 'redeIII']);
-  check('Migration PB: Sitzplan bekommt Kachelgröße 0,75, Plätze bleiben', [pg.seatplans[0].scale, pg.seatplans[0].pos.s], [0.75, { x: 1, y: 0 }]);
+  check('Migration: Notenschlüssel in Punkten', m.settings.keys.sek1[0], { grade: 1, min: 13 });
+  check('Migration: Protokoll-Kategorie entfernt', m.settings.subjects.sport.cats.some(c => c.id === 'protokoll'), false);
   check('Migration: zweimal ausführen ändert nichts', JSON.stringify(migrate(JSON.parse(JSON.stringify(m)))), JSON.stringify(m));
 }
 
-// ---------- Migration v1 → v3 (sehr alte Sicherungen) ----------
+// ---------- Migration v1 → v4 (sehr alte Sicherungen) ----------
 
 {
   const d = newData();
@@ -267,18 +279,20 @@ const score = g => scoreOf(g, 'a', P);
   const sport = d.groups.find(g => g.fach === 'sport');
   const pb = d.groups.find(g => g.fach === 'pb');
   delete sport.lessons; delete pb.lessons;
-  sport.entries = [{ id: 'x1', sid: 's', cat: 'respekt', sign: 1, date: '2026-09-01', ts: 0 }];
+  sport.entries = [
+    { id: 'x1', sid: 's', cat: 'respekt', sign: 1, date: '2026-09-01', ts: 0 },
+    { id: 'x3', sid: 's', cat: 'einsatz', sign: 1, date: '2026-09-02', ts: 0 },
+    { id: 'x4', sid: 's', cat: 'entschuldigung', sign: -1, date: '2026-09-03', ts: 0 },
+  ];
   pb.entries = [{ id: 'x2', sid: 's', cat: 'material', sign: -1, sub: 'Hausaufgaben vergessen', date: '2026-09-02', ts: 0 }];
   pb.seatplans[0].pos = { s: { x: 1, y: 4 }, t: { x: 11, y: 10 } };
   const m = migrate(JSON.parse(JSON.stringify(d)));
   const sg = m.groups.find(g => g.id === sport.id);
   const pg = m.groups.find(g => g.id === pb.id);
-  check('Migration v1→v3: Datenformat', m.schemaVersion, SCHEMA_VERSION);
-  check('Migration v1→v3: Respekt + → Besonders fair', sg.entries[0].cat, 'fair');
-  check('Migration v1→v3: Sport-Blöcke werden Zeiträume', sg.periods[0].id, 'B2026-08-24');
-  check('Migration v1→v3: „Hausaufgaben vergessen“ → Hausaufgaben −', [pg.entries[0].cat, pg.entries[0].level], ['hausaufgaben', '-']);
-  check('Migration v1→v3: Sitzplan gedreht (Tafel unten)', [pg.seatplans[0].pos.s, pg.seatplans[0].pos.t], [{ x: 11, y: 6 }, { x: 1, y: 0 }]);
-  check('Migration v1→v3: Rundungs-Einstellung entfernt', 'rounding' in m.settings, false);
+  check('Migration v1→v4: Datenformat', m.schemaVersion, SCHEMA_VERSION);
+  check('Migration v1→v4: Einträge (Respekt + → fair, Einsatz + → Stufe gut, Entschuldigung gelöscht)', sg.entries.map(x => x.cat + (x.level ? ':' + x.level : '')), ['fair', 'einsatzstufe:gut']);
+  check('Migration v1→v4: „Hausaufgaben vergessen“ → Hausaufgaben −', [pg.entries[0].cat, pg.entries[0].level], ['hausaufgaben', '-']);
+  check('Migration v1→v4: Sitzplan gedreht, Kachelgröße gesetzt', [pg.seatplans[0].pos.s, pg.seatplans[0].scale], [{ x: 11, y: 6 }, 0.75]);
 }
 
 // ---------- Ausgabe ----------
@@ -295,3 +309,5 @@ const sum = document.getElementById('summary');
 sum.textContent = failed ? `${failed} von ${results.length} Tests fehlgeschlagen` : `Alle ${results.length} Tests bestanden`;
 sum.className = failed ? 'fail' : 'ok';
 window.testResults = { total: results.length, failed, results };
+// lessonInfo wird für Folgetests bereitgestellt
+window.lessonInfo = lessonInfo;

@@ -582,6 +582,19 @@ body.presenting #app, body.presenting .overlay, body.presenting .toast { display
 .p-heading { margin-top: 26px; }
 .desc-area { margin-bottom: 10px; }
 
+/* ---------- Version 4: Häufigkeiten, Feedback, Export ---------- */
+
+.chip-static.att { background: var(--surface2); color: var(--text); }
+.chip-static.att small { color: var(--muted); font-weight: 600; }
+.steps-table td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.steps-table tr.sum td { background: var(--surface2); font-weight: 700; }
+.reason-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; }
+.reason-chips p { width: 100%; margin: 0; font-weight: 600; }
+.fb-head { margin: 8px 0 6px; }
+.fb-text { min-height: 280px; font-size: 16px; line-height: 1.45; }
+.card.export h3 { margin-top: 0; }
+.p-sec.plain { border-left-color: transparent; }
+
 /* ---------- Hochformat / kleine Breiten ---------- */
 
 @media (max-width: 820px) {
