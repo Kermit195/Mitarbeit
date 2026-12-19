@@ -1,7 +1,7 @@
 // Zeiträume & Noten: individuelle Zeiträume, gezählte Stunden, Notenvorschläge, Abschluss
 
 import { h, uid, today, addDays, fmtDate, fmtShort, isoDate, daysBetween, weekday } from '../util.js';
-import { S, save, subjCfg, sortedStudents, studentLabel, addLesson, setLessonCounts } from '../model.js';
+import { S, save, subjCfg, sortedStudents, studentLabel, addLesson, setLessonCounts, snapshotWerte } from '../model.js';
 import { go, render } from '../nav.js';
 import { btn, formDialog, confirmDialog, alertDialog, toast } from '../ui.js';
 import { periodsOf, compute, hintsOf, redeStats, lessonsIn, lessonsOffIn, weakSek2, fmtSigned } from '../grading.js';
@@ -149,7 +149,7 @@ function renderDetail(main, g, v, p) {
     h('span.muted', `${fmtDate(p.start)} – ${fmtDate(p.end)} · ${daysBetween(p.start, p.end) + 1} Tage`)));
 
   if (closed) {
-    main.append(h('div.banner.done', h('span', `Abgeschlossen am ${fmtDate(isoDate(new Date(rec.closedAt)))}. Noten und Feedback bleiben als Verlauf erhalten.`),
+    main.append(h('div.banner.done', h('span', `Abgeschlossen am ${fmtDate(isoDate(new Date(rec.closedAt)))}. Noten und Feedback bleiben als Verlauf erhalten${rec.werte ? '; gerechnet wird mit den Bewertungswerten vom Abschluss' : ''}.`),
       h('div.banner-actions', btn('Wieder öffnen', async () => {
         if (!await confirmDialog('Zeitraum wieder öffnen, um Noten zu ändern?', { ok: 'Öffnen' })) return;
         pushUndo(g, 'Zeitraum wieder geöffnet');
@@ -201,6 +201,7 @@ function renderDetail(main, g, v, p) {
       if (!await confirmDialog('Zeitraum jetzt abschließen? Die bestätigten Noten werden als Verlauf gespeichert.', { ok: 'Abschließen' })) return;
       pushUndo(g, 'Zeitraum abgeschlossen');
       g.closed[p.id].closedAt = Date.now();
+      g.closed[p.id].werte = snapshotWerte(g); // verwendete Werte mitspeichern (Note bleibt nachvollziehbar)
       save(); render();
       toast(`${p.label} abgeschlossen.`);
     }, 'ghost', { disabled: !allConfirmed, title: allConfirmed ? '' : 'Erst alle Noten bestätigen' })));

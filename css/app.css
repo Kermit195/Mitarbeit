@@ -653,3 +653,24 @@ body.presenting #app, body.presenting .overlay, body.presenting .toast { display
 .cal-key.off { color: var(--warn); }
 .cal-key.period { background: var(--primary-soft); border: 1px solid var(--primary); }
 .cal-key.closed { background: var(--surface2); border: 1px solid var(--border); }
+/* ---------- 4.2: Bewertungswerte ---------- */
+.werte .werte-tabs { margin: 0 0 12px; border-radius: 12px; }
+.werte .werte-group h3 { margin-top: 0; }
+.wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; }
+.wfield { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: 10px; }
+.wfield.wide { max-width: 320px; }
+.wfield.changed, .sev-row.changed { background: var(--surface2); box-shadow: inset 3px 0 0 var(--primary); }
+.wlabel { font-size: .9rem; color: var(--muted); }
+.stepper { display: flex; align-items: center; gap: 6px; }
+.stepper input { width: 64px; text-align: center; font: inherit; font-size: 1.1rem; font-weight: 600; padding: 8px 4px; }
+.btn.step { min-width: 44px; min-height: 44px; padding: 0; font-size: 1.3rem; font-weight: 700; }
+small.was { color: var(--muted); font-size: .8rem; }
+.sev-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px 14px; }
+.sev-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 8px; border-radius: 10px; flex-wrap: wrap; }
+.sev-row .seg button { padding: 6px 12px; min-height: 36px; }
+.werte-examples ul, .werte-preview ul { margin: 6px 0 0; padding-left: 20px; }
+.werte-log .log-entry { padding: 8px 0; border-top: 1px solid var(--border); }
+.werte-log .log-entry ul { margin: 4px 0 0; padding-left: 20px; font-size: .9rem; }
+.field.inline { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0 10px 0 0; }
+.field.inline select { width: auto; }
+.stufe-card { display: flex; flex-direction: column; gap: 4px; }

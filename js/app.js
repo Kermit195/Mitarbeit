@@ -10,6 +10,7 @@ import { renderAuth } from './views/auth.js';
 import { renderStart } from './views/start.js';
 import { renderGroup } from './views/group.js';
 import { renderSettings } from './views/settings.js';
+import { renderWerte } from './views/werte.js';
 import { resetSel } from './views/common.js';
 
 function doRender(resetScroll) {
@@ -24,6 +25,7 @@ function doRender(resetScroll) {
   const v = ui.view;
   if (v.name === 'group') renderGroup(root, v);
   else if (v.name === 'settings') renderSettings(root, v);
+  else if (v.name === 'werte') renderWerte(root, v);
   else renderStart(root);
   window.scrollTo(0, resetScroll ? 0 : y);
 }

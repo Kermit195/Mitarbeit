@@ -160,7 +160,7 @@ export function openHintsSheet(g, p) {
 
 // Rechenschritte mit genauen Zahlen (nur für die Lehrkraft)
 export function stepsTable(g, res) {
-  const cfg = subjCfg(g);
+  const cfg = res.cfg || subjCfg(g);
   const share = s => (s.total ? ` (${s.count} von ${s.total}${s.type === 'written' || s.key === 'schriftlich' ? ' Aufgaben' : ' Std.'} · ${Math.round((s.count / s.total) * 100)} %)` : '');
   const rows = res.steps.map(s => {
     let detail = '';
@@ -185,12 +185,12 @@ export function stepsTable(g, res) {
 
 // Stunden einer Person im Zeitraum
 export function lessonTable(g, sid, p) {
-  const cfg = subjCfg(g);
+  const cfg = subjCfg(g, p);
   const sport = g.fach === 'sport';
   const off = new Set(lessonsOffIn(g, p));
   const dates = [...lessonsIn(g, p), ...off].sort();
   const rows = dates.map(d => {
-    const x = lessonInfo(g, sid, d);
+    const x = lessonInfo(g, sid, d, cfg);
     const day = g.entries.filter(e => e.sid === sid && e.date === d && e.cat !== 'abwesend' && e.cat !== 'befreit');
     const stufe = sport ? [...day].reverse().find(e => catOf(cfg, e.cat)?.kind === 'base') : null;
     // Begründungen der Einsatzstufe: Bausteine und Freitext
@@ -232,7 +232,7 @@ export function lessonTable(g, sid, p) {
 
 // Zusammenfassung: welche Textbausteine wie oft gewählt wurden (Zahlen nur hier, nur für die Lehrkraft)
 export function reasonSummary(g, res) {
-  const cfg = subjCfg(g);
+  const cfg = res.cfg || subjCfg(g);
   const grund = res.steps.find(s => s.type === 'grund');
   if (!grund || !grund.reasons) return null;
   const levels = catOf(cfg, 'einsatzstufe').levels;

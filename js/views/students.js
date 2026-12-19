@@ -6,6 +6,7 @@ import { render } from '../nav.js';
 import { btn, confirmDialog, toast } from '../ui.js';
 import { SUBJECT_NAMES } from '../defaults.js';
 import { pushUndo } from '../undo.js';
+import { stufeSelect } from './settings.js';
 
 // „Lena M.“ → { vorname: 'Lena', kuerzel: 'M.' } – längere Nachnamen werden auf das Initial gekürzt
 export function parseName(line) {
@@ -29,6 +30,8 @@ export function renderStudents(main, g) {
   const sts = sortedStudents(g);
 
   main.append(h('div.card.note', 'Datenschutz: nur den Vornamen und ggf. das Initial des Nachnamens erfassen (z. B. „Lena M.“).'));
+  main.append(h('div.card.stufe-card', stufeSelect(g, 'Stufe dieser Lerngruppe:'),
+    h('p.small.muted', 'Bestimmt den Wertesatz (Einstellungen → Bewertungswerte) und die Anzeige: Sek I als Note, Sek II in Notenpunkten. Laufende Zeiträume werden sofort neu berechnet.')));
 
   for (const sib of groupsOfClass(cls.id)) {
     if (sib.id === g.id || !sib.students.length) continue;

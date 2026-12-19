@@ -16,10 +16,9 @@ export const levelOf = (cfg, e) => {
 // ---------- Häufigkeit ----------
 
 // Anteil der Stunden mit dem Ereignis; genau eine Stunde gilt immer als „vereinzelt“
-export function freqOf(count, total) {
+export function freqOf(count, total, f = S.data.settings.freq) {
   if (!count || !total) return null;
   if (count === 1) return 'vereinzelt';
-  const f = S.data.settings.freq;
   const share = (count / total) * 100;
   if (share <= f.vereinzelt) return 'vereinzelt';
   if (share <= f.mehrfach) return 'mehrfach';
@@ -195,7 +194,9 @@ export function nearestLevel(levels, value) {
 // Einsatzwert aus Textbausteinen: Durchschnitt der Punktwerte ihrer Stufen (null, wenn keiner gewählt ist)
 export function valueFromReasons(cfg, ids) {
   const levels = catOf(cfg, 'einsatzstufe').levels;
-  const pts = (ids || []).map(id => reasonById(cfg, id)).filter(Boolean).map(r => levelPts(levels, r.level)).filter(x => x !== null);
+  const rp = cfg.reasonPts || {};
+  const pts = (ids || []).map(id => reasonById(cfg, id)).filter(Boolean)
+    .map(r => (Number.isFinite(Number(rp[r.level])) && rp[r.level] !== null ? Number(rp[r.level]) : levelPts(levels, r.level))).filter(x => x !== null);
   if (!pts.length) return null;
   const value = pts.reduce((a, b) => a + b, 0) / pts.length;
   return { value, level: nearestLevel(levels, value) };
@@ -219,8 +220,7 @@ export function einsatzOf(cfg, e, fallbackLevel) {
 const defaultLevelId = (g, cfg, date) => (g.legacyEinsatzUntil && date <= g.legacyEinsatzUntil ? cfg.legacyLevel : cfg.defaultLevel);
 
 // Ergebnis: { graded: false, reason } oder { graded: true, zero, unexcused, level, effects, day }
-export function lessonInfo(g, sid, date) {
-  const cfg = subjCfg(g);
+export function lessonInfo(g, sid, date, cfg = subjCfg(g)) {
   const ds = dayStatus(g, sid, date);
   if (ds.absent) return { graded: false, reason: 'nicht anwesend' };
   if (ds.limited) return { graded: false, reason: 'eingeschränkte Teilnahme' };
@@ -245,11 +245,11 @@ export function lessonInfo(g, sid, date) {
 
 // ---------- Note ----------
 
-export function gradeFromPoints(points) {
-  const hit = [...S.data.settings.keys.sek1].sort((a, b) => a.grade - b.grade).find(k => points >= Number(k.min));
+export function gradeFromPoints(points, keys = S.data.settings.keys) {
+  const hit = [...keys.sek1].sort((a, b) => a.grade - b.grade).find(k => points >= Number(k.min));
   return hit ? hit.grade : 6;
 }
-export const displayGrade = (g, points) => (points === null || points === undefined ? null : isSek2(g) ? points : gradeFromPoints(points));
+export const displayGrade = (g, points, keys) => (points === null || points === undefined ? null : isSek2(g) ? points : gradeFromPoints(points, keys));
 export const gradeAsSek1 = (g, grade) => (isSek2(g) ? gradeFromPoints(grade) : grade);
 
 export function gradeTone(g, grade) {
@@ -265,10 +265,11 @@ export const roundPoints = raw => Math.min(15, Math.max(0, Math.floor(raw + 0.5 
 // steps: { type: 'grund' | 'plus' | 'quality' | 'extra' | 'written' | 'abzug', value, freq, count, total, … }
 export function compute(g, sid, p) {
   const st = S.data.settings;
-  const cfg = subjCfg(g);
+  const cfg = subjCfg(g, p); // Wertesatz der Stufe; abgeschlossene Zeiträume mit ihren gespeicherten Werten
+  const fq = (c, t) => freqOf(c, t, cfg.freq);
   const infos = [];
   for (const date of lessonsIn(g, p)) {
-    const x = lessonInfo(g, sid, date);
+    const x = lessonInfo(g, sid, date, cfg);
     if (x.graded) infos.push({ date, ...x });
   }
   const total = infos.length;
@@ -304,15 +305,15 @@ export function compute(g, sid, p) {
     const notes = lv.filter(x => x.levelEntry && x.levelEntry.note).map(x => ({ date: x.date, level: x.level, note: x.levelEntry.note }));
     steps.push({ type: 'grund', label: 'Grundwert: Durchschnitt der Einsatzstufen', value: base, count: lv.length, total, levelCounts, reasons, notes });
     const plusLessons = infos.filter(x => x.effects.some(y => y.eff.type === 'plus'));
-    const pf = freqOf(plusLessons.length, total);
+    const pf = fq(plusLessons.length, total);
     if (pf) steps.push({ type: 'plus', label: 'Zuschlag: Plus-Einträge', freq: pf, count: plusLessons.length, total, value: Number(cfg.plusBonus[pf]) || 0, cats: keysCount(plusLessons, 'plus') });
   } else {
     const beitrag = infos.filter(x => x.effects.some(y => y.eff.type === 'beitrag'));
-    const bf = freqOf(beitrag.length, total);
+    const bf = fq(beitrag.length, total);
     steps.push({ type: 'grund', label: 'Grundwert: Beteiligung (Stunden mit Beitrag)', freq: bf, count: beitrag.length, total, value: Number(cfg.baseByFreq[bf || 'keine']) });
     const q23 = infos.filter(x => x.day.some(e => e.cat === 'rede' && (e.level === 'II' || e.level === 'III')));
     const q3 = infos.filter(x => x.day.some(e => e.cat === 'rede' && e.level === 'III'));
-    const f23 = freqOf(q23.length, total), f3 = freqOf(q3.length, total);
+    const f23 = fq(q23.length, total), f3 = fq(q3.length, total);
     if (f23) {
       let value = 0, kind = 'ii';
       if (freqAtLeast(f3, 'haeufig')) { value = Number(cfg.quality.haeufigIII); kind = 'iii'; }
@@ -321,7 +322,7 @@ export function compute(g, sid, p) {
       steps.push({ type: 'quality', label: kind === 'iii' ? 'Zuschlag: Qualität (AFB III)' : 'Zuschlag: Qualität (AFB II/III)', kind, freq: kind === 'iii' ? f3 : f23, f23, f3, count: kind === 'iii' ? q3.length : q23.length, total, value });
     }
     const extra = infos.filter(x => x.effects.some(y => y.eff.type === 'plus'));
-    const ef = freqOf(extra.length, total);
+    const ef = fq(extra.length, total);
     if (ef) steps.push({ type: 'extra', label: 'Zuschlag: Respekt und Fairness + / Kommunikation und Zusammenarbeit +', freq: ef, count: extra.length, total, value: Number(cfg.extraBonus[ef]) || 0, cats: keysCount(extra, 'plus') });
     const tasks = g.tasks.filter(t => inRange(t.date, p) && t.results[sid] && t.results[sid] !== 'abs');
     if (tasks.length) {
@@ -329,27 +330,27 @@ export function compute(g, sid, p) {
       const minus = tasks.filter(t => t.results[sid] === '-' || t.results[sid] === 'na').length;
       if (plus > tasks.length / 2) steps.push({ type: 'written', label: 'Zuschlag: schriftliche Aufgaben überwiegend +', count: plus, total: tasks.length, value: Number(cfg.written.plusBonus) || 0 });
       if (minus) {
-        const f = freqOf(minus, tasks.length);
-        steps.push({ type: 'abzug', key: 'schriftlich', severity: cfg.written.minus.effect, label: cfg.written.minus.label, freq: f, count: minus, total: tasks.length, value: Number(st.deductions[cfg.written.minus.effect][f]) || 0 });
+        const f = fq(minus, tasks.length);
+        steps.push({ type: 'abzug', key: 'schriftlich', severity: cfg.written.minus.effect, label: cfg.written.minus.label, freq: f, count: minus, total: tasks.length, value: Number(cfg.deductions[cfg.written.minus.effect][f]) || 0 });
       }
     }
   }
 
   for (const [key, { type, dates }] of ded) {
-    const f = freqOf(dates.size, total);
-    steps.push({ type: 'abzug', key, severity: type, label: keyInfo(cfg, key).label, freq: f, count: dates.size, total, value: Number(st.deductions[type][f]) || 0 });
+    const f = fq(dates.size, total);
+    steps.push({ type: 'abzug', key, severity: type, label: keyInfo(cfg, key).label, freq: f, count: dates.size, total, value: Number(cfg.deductions[type][f]) || 0 });
   }
   steps.sort((a, b) => (a.type === 'abzug') - (b.type === 'abzug') || (a.type === 'abzug' ? a.value - b.value : 0));
 
   const raw = steps.reduce((a, s) => a + s.value, 0);
   const points = total ? roundPoints(raw) : null;
-  const grade = displayGrade(g, points);
+  const grade = displayGrade(g, points, cfg.keys);
   let n = 0;
   for (const e of g.entries) if (e.sid === sid && inRange(e.date, p) && !isOff(g, e.date) && isRating(cfg, e)) n++;
   if (g.fach === 'pb') for (const t of g.tasks) if (inRange(t.date, p) && t.results[sid] && t.results[sid] !== 'abs') n++;
   return {
     total, lessons: lessonsIn(g, p).length, steps, raw, points, grade, n,
-    provisional: total < (Number(st.minLessons) || 4), tone: gradeTone(g, grade), infos,
+    provisional: total < (Number(st.minLessons) || 4), tone: gradeTone(g, grade), infos, cfg,
   };
 }
 

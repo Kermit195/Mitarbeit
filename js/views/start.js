@@ -1,7 +1,7 @@
 // Startbildschirm: Kacheln aller Klassen
 
 import { h, plural } from '../util.js';
-import { S, groupsOfClass, getClass } from '../model.js';
+import { S, groupsOfClass, getClass, stufeOf } from '../model.js';
 import { go, hooks } from '../nav.js';
 import { topbar, btn } from '../ui.js';
 import { SUBJECT_LABELS } from '../defaults.js';
@@ -64,7 +64,10 @@ export function renderStart(root) {
       },
     },
       h('div.tile-name', cls.name),
-      h('div.tile-sub', cls.sek2 ? 'Sek II · Notenpunkte' : 'Sek I · Noten'),
+      h('div.tile-sub', (() => {
+        const st = [...new Set(gs.map(stufeOf))];
+        return st.length === 1 ? (st[0] === 'sek2' ? 'Sek II · Notenpunkte' : 'Sek I · Noten') : gs.map(g => `${SUBJECT_LABELS[g.fach]} ${g.stufe === 'sek2' ? 'Sek II' : 'Sek I'}`).join(' · ');
+      })()),
       h('div.tile-chips', gs.length
         ? gs.map(g => h('button.subj-chip.' + g.fach, { type: 'button', onClick: () => go({ name: 'group', groupId: g.id }) }, SUBJECT_LABELS[g.fach]))
         : h('span.muted', 'kein Fach')),

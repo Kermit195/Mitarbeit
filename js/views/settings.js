@@ -9,7 +9,7 @@ import { go, render } from '../nav.js';
 import { topbar, btn, formDialog, confirmDialog, alertDialog, toast } from '../ui.js';
 import {
   SUBJECT_NAMES, SUBJECT_ORDER, SYSTEM_CATS, GRADE_WORDS, FREQ, FREQ_LABELS, sportConfig, pbConfig,
-  defaultKeys, defaultOfficial, defaultFreq, defaultDeductions, defaultFreqWords,
+  defaultOfficial, defaultFreqWords, detectStufe, STUFE_LABELS,
 } from '../defaults.js';
 import { scaleView } from '../explain.js';
 import { presentScale } from './present.js';
@@ -59,10 +59,11 @@ export function renderSettings(root) {
   root.append(main);
   main.append(
     section('Sicherung', backupSection()),
+    section('Bewertungswerte (Punkte, Zuschläge, Abzüge, Notenschlüssel)', werteLinkSection()),
     section('Klassen und Fächer', classesSection()),
-    section('Notenschlüssel, Häufigkeiten, Abzüge, Definitionen', keysSection()),
-    section('Fach Sport: Einsatzstufen, Zuschläge, Kategorien, Textbausteine', subjectSection('sport')),
-    section('Fach Politische Bildung: Grundwert, Zuschläge, Kategorien, Textbausteine', subjectSection('pb')),
+    section('Häufigkeitswörter und Notendefinitionen', keysSection()),
+    section('Fach Sport: Einsatzstufen, Kategorien, Textbausteine', subjectSection('sport')),
+    section('Fach Politische Bildung: Kategorien, Feedback-Sätze, Textbausteine', subjectSection('pb')),
     section('Allgemein: Sperre, Sicherung, Klingelzeiten', generalSection()),
     section('PIN und Sicherungspasswort', securitySection()),
     section('Schuljahr abschließen', yearEndSection()),
@@ -80,6 +81,17 @@ function backupSection() {
   ];
 }
 
+// ---------- Bewertungswerte ----------
+
+function werteLinkSection() {
+  const log = S.data.settings.werteLog || [];
+  return [
+    h('p.muted', 'Alle Zahlen der Berechnung – getrennt für Sport Sek I, Sport Sek II, PB Sek I und PB Sek II – sowie Häufigkeitsschwellen und Notenschlüssel. Änderungen wirken sofort auf alle laufenden Zeiträume; abgeschlossene Zeiträume behalten ihre Werte.'),
+    log.length ? h('p.small.muted', `Letzte Änderung: ${fmtTimestamp(log[log.length - 1].ts)}`) : null,
+    h('div.btnrow.left', btn('Bewertungswerte öffnen ›', () => go({ name: 'werte' }), 'primary')),
+  ];
+}
+
 // ---------- Klassen ----------
 
 function classesSection() {
@@ -89,12 +101,12 @@ function classesSection() {
     const has = f => groupsOfClass(cls.id).some(g => g.fach === f);
     return h('div.classrow',
       textInput(cls.name, v => { if (v) cls.name = v; }, { 'aria-label': 'Klassenname' }),
-      check('Sek II (Notenpunkte)', cls.sek2, v => { cls.sek2 = v; save(); }),
       SUBJECT_ORDER.map(f => check(SUBJECT_NAMES[f], has(f), (on, el) => toggleSubject(cls, f, on, el))),
+      groupsOfClass(cls.id).map(g => stufeSelect(g, `${SUBJECT_NAMES[g.fach]}:`)),
       btn('Löschen', () => deleteClass(cls), 'ghost danger'));
   });
   return [
-    h('p.muted', 'Jede Kombination aus Klasse und Fach ist eine eigene Lerngruppe mit eigener Schülerliste, eigenen Einträgen und Noten.'),
+    h('p.muted', 'Jede Kombination aus Klasse und Fach ist eine eigene Lerngruppe mit eigener Schülerliste, eigenen Einträgen und Noten. Die Stufe (Sek I / Sek II) gilt je Lerngruppe: Sie wird beim Anlegen aus dem Klassennamen erkannt (11, 12, 13, GK, LK → Sek II) und bestimmt Wertesatz und Notenanzeige (Sek II: Notenpunkte).'),
     rows,
     h('div.btnrow.left', btn('＋ Klasse hinzufügen', addClassDialog, 'primary')),
   ];
@@ -103,8 +115,8 @@ function classesSection() {
 async function toggleSubject(cls, fach, on, el) {
   const d = S.data;
   if (on) {
-    const g = newGroup(cls.id, fach);
     const sib = groupsOfClass(cls.id).find(x => x.students.length);
+    const g = newGroup(cls.id, fach, (sib && sib.stufe) || detectStufe(cls.name));
     if (sib && await confirmDialog(`Schülerliste aus ${cls.name} ${SUBJECT_NAMES[sib.fach]} übernehmen?`, { ok: 'Übernehmen', cancel: 'Leer anlegen' })) {
       copyStudents(sib, g);
     }
@@ -131,7 +143,6 @@ async function addClassDialog() {
     title: 'Klasse hinzufügen',
     fields: [
       { name: 'name', label: 'Name', required: true, placeholder: 'z. B. 10c oder 11 GK' },
-      { name: 'sek2', label: 'Sek II (Notenpunkte 0–15)', type: 'checkbox', value: false },
       { name: 'sport', label: 'Sport', type: 'checkbox', value: false },
       { name: 'pb', label: 'Politische Bildung', type: 'checkbox', value: false },
     ],
@@ -139,7 +150,9 @@ async function addClassDialog() {
     validate: o => (o.sport || o.pb ? null : 'Bitte mindestens ein Fach wählen.'),
   });
   if (!res) return;
-  addClass(S.data, res.name, SUBJECT_ORDER.filter(f => res[f]), res.sek2);
+  addClass(S.data, res.name, SUBJECT_ORDER.filter(f => res[f]));
+  const sek2 = detectStufe(res.name) === 'sek2';
+  toast(`${res.name}: ${sek2 ? 'Sek II (Notenpunkte)' : 'Sek I (Noten)'} – änderbar unter „Klassen und Fächer“.`);
   save();
   render();
 }
@@ -160,12 +173,22 @@ async function deleteClass(cls) {
 
 const pts = (v, set, attrs = {}) => numInput(v, x => set(Math.round(x * 10) / 10), { step: 1, ...attrs });
 const effectSelect = (value, onSet, options) => {
-  const s = h('select', { onChange: e => { onSet(e.target.value || undefined); save(); } },
+  const isMinus = value === 'leicht' || value === 'schwer';
+  const s = h('select', { onChange: e => { const v = e.target.value; onSet(v === 'leicht' && isMinus ? value : v || undefined); save(); } },
     options.map(([v, l]) => h('option', { value: v }, l)));
-  s.value = value || '';
+  s.value = isMinus ? 'leicht' : value || '';
   return s;
 };
-const EFFECT_OPTIONS = [['', 'ohne Wirkung'], ['plus', 'Plus (Zuschlag)'], ['leicht', 'Abzug leicht'], ['schwer', 'Abzug schwer']];
+
+// Stufe einer Lerngruppe (Sek I / Sek II)
+export function stufeSelect(g, label) {
+  const s = h('select', { 'aria-label': `Stufe ${label}`, onChange: e => { g.stufe = e.target.value; save(); render(); } },
+    ['sek1', 'sek2'].map(x => h('option', { value: x }, STUFE_LABELS[x])));
+  s.value = g.stufe === 'sek2' ? 'sek2' : 'sek1';
+  return h('label.field.inline', h('span', label), s);
+}
+// Abzug: ob leicht oder schwer, steht je Stufe in den Bewertungswerten („Zuordnung der Kategorien“)
+const EFFECT_OPTIONS = [['', 'ohne Wirkung'], ['plus', 'Plus (Zuschlag)'], ['leicht', 'Abzug']];
 const freqRow = (obj, label, keys = FREQ) => h('div.points-row',
   keys.map(k => field(`${label} ${FREQ_LABELS[k]}`, pts(obj[k], v => { obj[k] = v; }))));
 
@@ -174,30 +197,27 @@ function subjectSection(fach) {
   const th = cfg.thresholds;
   const parts = [];
 
-  parts.push(h('div.btnrow.left', btn('Bewertungsmaßstab anzeigen (Sek I)', () => presentScale(scaleView(fach, false)), 'ghost'),
-    btn('Bewertungsmaßstab anzeigen (Sek II)', () => presentScale(scaleView(fach, true)), 'ghost')));
+  parts.push(h('div.btnrow.left', btn('Bewertungsmaßstab anzeigen (Sek I)', () => presentScale(scaleView(fach, 'sek1')), 'ghost'),
+    btn('Bewertungsmaßstab anzeigen (Sek II)', () => presentScale(scaleView(fach, 'sek2')), 'ghost')));
+  parts.push(h('p.hint', 'Punktwerte, Standardstufe, Zuschläge und Abzüge stehen unter „Bewertungswerte“ – getrennt für Sek I und Sek II. Hier stehen Bezeichnungen, Texte und Kategorien (für beide Stufen gemeinsam).'));
 
   if (fach === 'sport') {
     const stufe = cfg.cats.find(c => c.id === 'einsatzstufe');
-    parts.push(h('h3', 'Grundwert: Einsatzstufen (Notenpunkte)'));
-    const defSel = h('select', { onChange: e => { cfg.defaultLevel = e.target.value; save(); } }, stufe.levels.map(l => h('option', { value: l.id }, l.label)));
-    defSel.value = cfg.defaultLevel;
-    parts.push(field('Standardstufe (Stunde ohne Einsatz-Eintrag)', defSel));
+    parts.push(h('h3', 'Einsatzstufen: Bezeichnungen und Texte'));
     for (const l of stufe.levels) {
-      parts.push(h('details.cat-edit', h('summary', h('span', `${l.label} – ${l.pts} Punkte`), h('small', l.desc || '')),
+      parts.push(h('details.cat-edit', h('summary', h('span', l.label), h('small', l.desc || '')),
         h('div.set-body',
           field('Bezeichnung', textInput(l.label, v => { if (v) l.label = v; })),
-          field('Notenpunkte', pts(l.pts, v => { l.pts = v; }, { min: 0, max: 15 })),
           field('Beschreibung (Bewertungsmaßstab)', textArea(l.desc, v => { l.desc = v; }, 2)),
           field('Feedback-Satz (Du-Form)', textArea(l.fb, v => { l.fb = v; }, 2)),
           field('Ziel-Satz (wenn diese Stufe die nächstbessere ist)', textArea(l.ziel, v => { l.ziel = v; }, 2)))));
     }
     // Textbausteine: jeder gehört zu einer Stufe und hat deren Punktwert („Stunde einschätzen“ = Durchschnitt)
     parts.push(h('h3', 'Textbausteine der Einsatzstufen'));
-    parts.push(h('p.muted.small', 'Jeder Baustein hat die Stufe und damit den Punktwert, unter der er steht. Bei „Stunde einschätzen“ zählt der Durchschnitt der gewählten Bausteine. Der Feedback-Satz ({freq} = Häufigkeitswort) erscheint unter „Das ist dir gelungen“ oder „Daran kannst du arbeiten“.'));
+    parts.push(h('p.muted.small', 'Jeder Baustein gehört zu einer Stufe; deren Punktwert (je Sek I/II unter „Bewertungswerte“) zählt. Bei „Stunde einschätzen“ zählt der Durchschnitt der gewählten Bausteine. Der Feedback-Satz ({freq} = Häufigkeitswort) erscheint unter „Das ist dir gelungen“ oder „Daran kannst du arbeiten“.'));
     if (!Array.isArray(stufe.reasons)) stufe.reasons = [];
     const levelSelect = r => {
-      const s = h('select', { onChange: e => { r.level = e.target.value; save(); render(); } }, stufe.levels.map(l => h('option', { value: l.id }, `${l.label} (${l.pts})`)));
+      const s = h('select', { onChange: e => { r.level = e.target.value; save(); render(); } }, stufe.levels.map(l => h('option', { value: l.id }, l.label)));
       s.value = r.level;
       return s;
     };
@@ -208,7 +228,7 @@ function subjectSection(fach) {
     };
     for (const l of stufe.levels) {
       const list = stufe.reasons.filter(r => r.level === l.id);
-      parts.push(h('details.cat-edit', h('summary', h('span', `Bausteine „${l.label}“ (${l.pts} Punkte)`), h('small', `${list.length} ${list.length === 1 ? 'Baustein' : 'Bausteine'}`)),
+      parts.push(h('details.cat-edit', h('summary', h('span', `Bausteine „${l.label}“`), h('small', `${list.length} ${list.length === 1 ? 'Baustein' : 'Bausteine'}`)),
         h('div.set-body',
           list.map(r => h('div.points-row',
             field('Baustein', textInput(r.text, v => { if (v) r.text = v; })),
@@ -227,36 +247,25 @@ function subjectSection(fach) {
       parts.push(h('p.warnbox', `Ohne gültige Stufe: ${orphans.map(r => r.text).join(', ')}`), h('div.btnrow.left', btn('Der Standardstufe zuordnen', () => { for (const r of orphans) r.level = cfg.defaultLevel; save(); render(); }, 'ghost')));
     }
     parts.push(h('h3', 'Zuschlag: Stunden mit mindestens einem Plus-Eintrag'));
-    parts.push(freqRow(cfg.plusBonus, 'Zuschlag'));
     parts.push(field('Feedback-Satz ({freq}, {liste})', textArea(cfg.plusFb.gelungen, v => { cfg.plusFb.gelungen = v; }, 2)));
     parts.push(field('Ziel-Satz', textArea(cfg.plusFb.ziel, v => { cfg.plusFb.ziel = v; }, 2)));
     parts.push(h('h3', 'Unentschuldigte Befreiung'));
     parts.push(h('div.points-row',
-      field('Abzugskategorie', effectSelect(cfg.unexcused.effect, v => { cfg.unexcused.effect = v || 'schwer'; }, EFFECT_OPTIONS.slice(2))),
       field('Feedback-Satz', textArea(cfg.unexcused.fb, v => { cfg.unexcused.fb = v; }, 2)),
       field('Ziel-Satz', textArea(cfg.unexcused.ziel, v => { cfg.unexcused.ziel = v; }, 2))));
   } else {
     parts.push(h('h3', 'Grundwert: Beteiligung (Stunden mit mindestens einem Beitrag)'));
-    parts.push(h('div.points-row', ['keine', ...FREQ].map(k => field(k === 'keine' ? 'keine' : FREQ_LABELS[k], pts(cfg.baseByFreq[k], v => { cfg.baseByFreq[k] = v; }, { min: 0, max: 15 })))));
     parts.push(field('Feedback-Satz bei mehrfacher oder häufigerer Beteiligung ({freq})', textArea(cfg.baseFb.gelungen, v => { cfg.baseFb.gelungen = v; }, 2)));
     parts.push(field('Feedback-Satz bei keiner/vereinzelter Beteiligung', textArea(cfg.baseFb.arbeiten, v => { cfg.baseFb.arbeiten = v; }, 2)));
     parts.push(field('Ziel-Satz', textArea(cfg.baseFb.ziel, v => { cfg.baseFb.ziel = v; }, 2)));
     parts.push(h('h3', 'Zuschlag Qualität (AFB II/III)'));
-    parts.push(h('div.points-row',
-      field('mehrfach AFB II/III', pts(cfg.quality.mehrfach, v => { cfg.quality.mehrfach = v; })),
-      field('häufig (oder öfter) AFB II/III', pts(cfg.quality.haeufigII, v => { cfg.quality.haeufigII = v; })),
-      field('häufig (oder öfter) AFB III – statt, nicht zusätzlich', pts(cfg.quality.haeufigIII, v => { cfg.quality.haeufigIII = v; }))));
     parts.push(field('Feedback-Satz AFB II/III ({freq})', textArea(cfg.qualityFb.ii, v => { cfg.qualityFb.ii = v; }, 2)));
     parts.push(field('Feedback-Satz AFB III ({freq})', textArea(cfg.qualityFb.iii, v => { cfg.qualityFb.iii = v; }, 2)));
     parts.push(field('Ziel-Satz', textArea(cfg.qualityFb.ziel, v => { cfg.qualityFb.ziel = v; }, 2)));
     parts.push(h('h3', 'Zuschlag Respekt und Fairness + / Kommunikation und Zusammenarbeit + (gemeinsam)'));
-    parts.push(freqRow(cfg.extraBonus, 'Zuschlag'));
     parts.push(field('Feedback-Satz ({freq})', textArea(cfg.extraFb.gelungen, v => { cfg.extraFb.gelungen = v; }, 2)));
     parts.push(field('Ziel-Satz', textArea(cfg.extraFb.ziel, v => { cfg.extraFb.ziel = v; }, 2)));
     parts.push(h('h3', 'Schriftliche Aufgaben'));
-    parts.push(h('div.points-row',
-      field('Zuschlag bei überwiegend „+“', pts(cfg.written.plusBonus, v => { cfg.written.plusBonus = v; })),
-      field('„−“ und „nicht abgegeben“', effectSelect(cfg.written.minus.effect, v => { cfg.written.minus.effect = v || 'leicht'; }, EFFECT_OPTIONS.slice(2)))));
     parts.push(field('Feedback-Satz bei überwiegend „+“', textArea(cfg.written.fbPlus, v => { cfg.written.fbPlus = v; }, 2)));
     parts.push(field('Feedback-Satz bei „−“/nicht abgegeben ({freq})', textArea(cfg.written.minus.fb, v => { cfg.written.minus.fb = v; }, 2)));
     parts.push(field('Arten schriftlicher Aufgaben (eine pro Zeile)', textArea(cfg.written.arts.join('\n'), v => {
@@ -298,7 +307,7 @@ function subjectSection(fach) {
   }
 
   parts.push(h('div.btnrow.left', btn(`${SUBJECT_NAMES[fach]}: alles auf Standard zurücksetzen`, async () => {
-    if (!await confirmDialog('Stufen, Punktwerte, Kategorien, Textbausteine, Beschreibungen und Schwellen dieses Fachs auf den Standard zurücksetzen? Einträge bleiben erhalten.', { ok: 'Zurücksetzen', danger: true })) return;
+    if (!await confirmDialog('Bezeichnungen, Kategorien, Textbausteine, Beschreibungen und Schwellen dieses Fachs auf den Standard zurücksetzen? Die Bewertungswerte (Punkte, Zuschläge, Abzüge) bleiben unverändert; Einträge bleiben erhalten.', { ok: 'Zurücksetzen', danger: true })) return;
     S.data.settings.subjects[fach] = fach === 'sport' ? sportConfig() : pbConfig();
     save();
     render();
@@ -309,18 +318,8 @@ function subjectSection(fach) {
 // Notenschlüssel, Häufigkeiten, Abzüge, Häufigkeitswörter und amtliche Definitionen (beide Fächer)
 function keysSection() {
   const st = S.data.settings;
-  const k = st.keys;
-  const sek1 = h('div.key-grid',
-    [...k.sek1].sort((a, b) => a.grade - b.grade).map(e => field(`Note ${e.grade} ab Punkten`, numInput(e.min, v => { e.min = Math.round(v); }, { step: 1, min: 0, max: 15 }))),
-    h('div.field', h('span', 'Note 6'), h('div.key-below', 'darunter')));
   return [
-    h('p.muted', 'Intern wird immer in Notenpunkten (0–15) gerechnet: Grundwert + Zuschläge − Abzüge, am Ende gerundet (ab ,5 auf). Sek II zeigt die Punkte, Sek I die Note. Alle Schlüssel nur mit Untergrenzen („ab“).'),
-    h('h4', 'Sek I: Note aus Notenpunkten'), sek1,
-    h('h4', 'Häufigkeitsskala (Obergrenzen in % der gewerteten Stunden; genau eine Stunde = vereinzelt)'),
-    h('div.points-row', ['vereinzelt', 'mehrfach', 'haeufig', 'regelmaessig'].map(f => field(`${FREQ_LABELS[f]} bis %`, numInput(st.freq[f], v => { st.freq[f] = v; }, { step: 1, min: 0, max: 100 })))),
-    h('h4', 'Abzüge je Kategorie (nach Häufigkeit)'),
-    freqRow(st.deductions.leicht, 'leicht'),
-    freqRow(st.deductions.schwer, 'schwer'),
+    h('p.muted', 'Intern wird immer in Notenpunkten (0–15) gerechnet: Grundwert + Zuschläge − Abzüge, am Ende gerundet (ab ,5 auf). Sek II zeigt die Punkte, Sek I die Note. Notenschlüssel, Häufigkeitsschwellen und Abzüge stehen unter „Bewertungswerte“.'),
     h('h4', 'Häufigkeitswörter im Feedback'),
     h('div.points-row', FREQ.map(f => field(FREQ_LABELS[f], textInput(st.freqWords[f], v => { if (v) st.freqWords[f] = v; })))),
     field('Vorschlag gilt als „vorläufig“, solange weniger als … gewertete Stunden vorliegen',
@@ -329,8 +328,8 @@ function keysSection() {
     [1, 2, 3, 4, 5, 6].map(n => field(`${n} (${GRADE_WORDS[n]})`, textArea(st.official[n], v => { st.official[n] = v; }, 2))),
     field('Sek II, 4 Punkte (schwach ausreichend)', textArea(st.official.sek2_4, v => { st.official.sek2_4 = v; }, 2)),
     h('div.btnrow.left', btn('Auf Standard zurücksetzen', async () => {
-      if (!await confirmDialog('Notenschlüssel, Häufigkeitsskala, Abzugstabelle, Häufigkeitswörter und Definitionen auf den Standard zurücksetzen?', { ok: 'Zurücksetzen', danger: true })) return;
-      Object.assign(st, { keys: defaultKeys(), freq: defaultFreq(), deductions: defaultDeductions(), freqWords: defaultFreqWords(), official: defaultOfficial() });
+      if (!await confirmDialog('Häufigkeitswörter und Definitionen auf den Standard zurücksetzen?', { ok: 'Zurücksetzen', danger: true })) return;
+      Object.assign(st, { freqWords: defaultFreqWords(), official: defaultOfficial() });
       save(); render();
     }, 'ghost danger')),
   ];

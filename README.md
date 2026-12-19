@@ -10,7 +10,36 @@ Mit dieser App erfasst du die Mitarbeit von Schüler:innen in **Sport** und **Po
 
 ---
 
-## Neu in Version 4.1.0: Stunde einschätzen und Kalender
+## Neu in Version 4.2.0: Bewertungswerte für Sek I und Sek II
+
+- **Stufe je Lerngruppe:** Jede Lerngruppe ist Sek I oder Sek II.
+  - Beim Anlegen erkennt die App die Stufe am Klassennamen: 11, 12, 13, GK, LK → Sek II.
+  - Ändern lässt sie sich unter *Einstellungen → Klassen und Fächer* oder in der Lerngruppe im Reiter *Schülerliste*.
+  - Bestehende Lerngruppen übernehmen beim Update die bisherige Einstellung ihrer Klasse.
+  - Die Stufe bestimmt den Wertesatz und die Anzeige: Sek I zeigt die Note, Sek II die Notenpunkte.
+- **Vier getrennte Wertesätze:** Sport Sek I, Sport Sek II, PB Sek I und PB Sek II. Die Berechnung nimmt immer den Satz, der zu Fach und Stufe der Lerngruppe passt.
+  - **Neu für PB Sek II:** Grundwert aus der Beteiligung keine/vereinzelt 5 · mehrfach 7 · häufig 8 · regelmäßig/durchgehend 10. Alle übrigen Werte wie bei PB Sek I.
+  - Sport Sek I, Sport Sek II und PB Sek I behalten ihre bisherigen Werte, auch selbst geänderte.
+- **Wo die Werte geändert werden:** *Einstellungen → Bewertungswerte → „Bewertungswerte öffnen“*. Die Seite hat Reiter für die vier Sätze und einen Reiter „Gemeinsam“.
+  - **Sport:** Punktwerte der Einsatzstufen, Standardstufe, Punktwerte der Textbaustein-Stufen (für „Stunde einschätzen“), Zuschläge für Plus-Einträge.
+  - **PB:** Grundwerte der Beteiligung, Zuschläge für Qualität, weitere Zuschläge, Zuschlag für schriftliche Aufgaben.
+  - **Beide Fächer:** Abzüge leicht und schwer je Häufigkeit sowie die Zuordnung jeder Abzugskategorie zu leicht oder schwer.
+  - **Gemeinsam:** Häufigkeitsschwellen in Prozent und der Notenschlüssel für Sek I (nur „ab“-Angaben).
+  - Eingabe mit + / − oder direkt: ganze Punkte 0–15, Abzüge 0 bis −15. Geänderte Felder sind markiert und zeigen den bisherigen Wert.
+  - Bezeichnungen, Texte, Kategorien und Bausteine bleiben in den Fach-Einstellungen und gelten für beide Stufen.
+- **Was beim Ändern passiert:**
+  1. Du bearbeitest zuerst einen Entwurf. Solange du nicht speicherst, rechnet die App mit den alten Werten.
+  2. „Speichern …“ prüft die Reihenfolge (z. B. regelmäßig ≥ häufig ≥ mehrfach) und warnt, wenn sie nicht stimmt. Speichern ist dann trotzdem möglich.
+  3. Die Vorschau zeigt, wie viele Schüler:innen in laufenden Zeiträumen betroffen sind und bei wie vielen sich der Vorschlag ändert. Dazu kommen die geänderten Werte und Beispielrechnungen, z. B. „Keine Beiträge, keine Abzüge → 5 Punkte“.
+  4. Nach dem Speichern werden alle laufenden Zeiträume sofort neu berechnet. Abgeschlossene Zeiträume bleiben unverändert.
+  5. Die Änderung steht mit Datum und „alt → neu“ im **Änderungsverlauf** auf derselben Seite.
+  - „Auf Standardwerte zurücksetzen …“ gibt es pro Reiter, mit derselben Vorschau.
+- **Abgeschlossene Zeiträume:** Beim Abschließen speichert die App die verwendeten Werte mit. Nachweis und Rechenschritte bleiben so nachvollziehbar, auch wenn die Werte später geändert werden. Zeiträume, die schon vor dem Update abgeschlossen waren, bekommen die Werte vom Update-Zeitpunkt.
+- **Bewertungsmaßstab und Feedback („Dein Ziel“)** nehmen automatisch die aktuellen Werte der jeweiligen Stufe.
+- **Sicherung:** Die Werte und der Änderungsverlauf sind Teil der Sicherung und werden mit ihr wiederhergestellt.
+- **Datenformat 6:** Vor der Umstellung legt die App eine interne Kopie an. Ältere Sicherungen werden beim Laden genauso umgestellt.
+
+## Version 4.1.0: Stunde einschätzen und Kalender
 
 - **Textbausteine mit Stufen (Sport):** Jeder Baustein gehört fest zu einer Einsatzstufe und hat deren Punktwert (sehr gut 14 · gut 11 · befriedigend 8 · ausreichend 5 · mangelhaft 2 · ungenügend 0). Text, Stufe, Feedback-Satz und „gelungen/arbeiten“ sind unter *Einstellungen → Sport → Textbausteine* änderbar.
 - **„Stunde einschätzen“:** Im Eintragsmenü direkt unter „Anwesenheit“. Bausteine antippen (mehrere möglich), dazu Freitext.
@@ -184,7 +213,7 @@ GitHub Pages stellt die App-Dateien nur bereit. **Schülerdaten landen nie auf G
 
 **Neue Version veröffentlichen:**
 1. Geänderte Dateien hochladen (**Add file → Upload files**, gleiche Ordnerstruktur).
-2. In `sw.js` die Zeile `const VERSION = '…';` erhöhen (aktuell `4.1.0`).
+2. In `sw.js` die Zeile `const VERSION = '…';` erhöhen (aktuell `4.2.0`).
 3. Neue App-Dateien in `ASSETS` in `sw.js` eintragen.
 4. Bei Änderungen am Datenformat: `SCHEMA_VERSION` in `js/model.js` erhöhen und eine Migration in `MIGRATIONS` ergänzen.
 

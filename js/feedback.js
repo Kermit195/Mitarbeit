@@ -30,24 +30,23 @@ export function officialText(g, grade) {
 
 // Ziel: kleinster Schritt (oder wenige Schritte), der für die nächstbessere Note reicht
 export function goalSteps(g, res) {
-  const cfg = subjCfg(g);
-  const st = S.data.settings;
+  const cfg = res.cfg || subjCfg(g); // aktuelle Werte der Stufe (bzw. die gespeicherten eines abgeschlossenen Zeitraums)
   if (res.points === null) return [];
   let target;
   if (isSek2(g)) {
     if (res.points >= 15) return [];
     target = res.points + 1;
   } else {
-    const grade = gradeFromPoints(res.points);
+    const grade = gradeFromPoints(res.points, cfg.keys);
     if (grade <= 1) return [];
-    target = Number(st.keys.sek1.find(k => k.grade === grade - 1).min);
+    target = Number(cfg.keys.sek1.find(k => k.grade === grade - 1).min);
   }
   const need = target - 0.5 - res.raw;
   const cands = [];
   for (const s of res.steps) {
     if (s.type === 'abzug' && s.value < 0) {
       const lower = prevFreq(s.freq);
-      const gain = (lower ? Number(st.deductions[s.severity][lower]) || 0 : 0) - s.value;
+      const gain = (lower ? Number(cfg.deductions[s.severity][lower]) || 0 : 0) - s.value;
       const info = keyInfo(cfg, s.key);
       if (gain > 0) cands.push({ gain, text: info.ziel || `Achte auf: ${info.label}.` });
     }
@@ -98,8 +97,8 @@ export function goalSteps(g, res) {
 
 // Erzeugt die Abschnitte des Feedbacks
 export function feedbackParts(g, sid, p, { grade, reason, proposal } = {}) {
-  const cfg = subjCfg(g);
   const res = compute(g, sid, p);
+  const cfg = res.cfg;
   const shown = grade === undefined ? res.grade : grade;
   const good = [], work = [];
 
@@ -118,7 +117,7 @@ export function feedbackParts(g, sid, p, { grade, reason, proposal } = {}) {
       if (!n || !r.fb) continue;
       const lv = levels.find(l => l.id === r.level);
       const up = r.tone ? r.tone === 'gelungen' : (lv ? Number(lv.pts) >= defPts : false);
-      (up ? good : work).push(fill(r.fb, { freq: word(freqOf(n, res.total)) }));
+      (up ? good : work).push(fill(r.fb, { freq: word(freqOf(n, res.total, cfg.freq)) }));
     }
     for (const x of grund.notes) {
       const lv = levels.find(l => l.id === x.level);

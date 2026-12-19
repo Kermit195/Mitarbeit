@@ -41,7 +41,8 @@ export function defaultSettings() {
     lastGroup: {},
     keys: defaultKeys(),
     freq: defaultFreq(),
-    deductions: defaultDeductions(),
+    werte: defaultWerte(),   // Bewertungswerte je Fach und Stufe (ab Version 4.2)
+    werteLog: [],            // Änderungsverlauf der Bewertungswerte
     official: defaultOfficial(),
     freqWords: defaultFreqWords(),
     subjects: { sport: sportConfig(), pb: pbConfig() },
@@ -64,6 +65,57 @@ export function defaultDeductions() {
     leicht: { vereinzelt: 0, mehrfach: -1, haeufig: -3, regelmaessig: -6, durchgehend: -6 },
     schwer: { vereinzelt: -1, mehrfach: -3, haeufig: -6, regelmaessig: -9, durchgehend: -9 },
   };
+}
+
+// ---------- Bewertungswerte (vier getrennte Sätze: Sport/PB × Sek I/Sek II) ----------
+// Alle Zahlen der Berechnung stehen hier; Texte, Kategorien und Bausteine bleiben in den Fach-Einstellungen.
+// severity: Zuordnung einzelner Abzugskategorien zu leicht/schwer (fehlt ein Schlüssel, gilt die Vorgabe der Kategorie).
+
+export const STUFEN = ['sek1', 'sek2'];
+export const STUFE_LABELS = { sek1: 'Sek I', sek2: 'Sek II' };
+export const WERTE_SETS = [
+  { id: 'sport-sek1', fach: 'sport', stufe: 'sek1', label: 'Sport Sek I' },
+  { id: 'sport-sek2', fach: 'sport', stufe: 'sek2', label: 'Sport Sek II' },
+  { id: 'pb-sek1', fach: 'pb', stufe: 'sek1', label: 'PB Sek I' },
+  { id: 'pb-sek2', fach: 'pb', stufe: 'sek2', label: 'PB Sek II' },
+];
+
+const sportLevelPts = () => ({ sg: 14, gut: 11, befr: 8, ausr: 5, mang: 2, ung: 0 });
+
+export function sportWerte() {
+  return {
+    levels: sportLevelPts(),
+    defaultLevel: 'befr',
+    reasonPts: sportLevelPts(),
+    plusBonus: { vereinzelt: 0, mehrfach: 1, haeufig: 2, regelmaessig: 3, durchgehend: 3 },
+    deductions: defaultDeductions(),
+    severity: {},
+  };
+}
+
+export function pbWerte(stufe = 'sek1') {
+  return {
+    baseByFreq: stufe === 'sek2'
+      ? { keine: 5, vereinzelt: 5, mehrfach: 7, haeufig: 8, regelmaessig: 10, durchgehend: 10 }
+      : { keine: 8, vereinzelt: 8, mehrfach: 9, haeufig: 10, regelmaessig: 11, durchgehend: 11 },
+    quality: { mehrfach: 1, haeufigII: 2, haeufigIII: 4 },
+    extraBonus: { vereinzelt: 0, mehrfach: 1, haeufig: 2, regelmaessig: 2, durchgehend: 2 },
+    writtenPlus: 1,
+    deductions: defaultDeductions(),
+    severity: {},
+  };
+}
+
+export const defaultWerteSet = id => (id.startsWith('sport') ? sportWerte() : pbWerte(id.endsWith('sek2') ? 'sek2' : 'sek1'));
+
+export function defaultWerte() {
+  return Object.fromEntries(WERTE_SETS.map(s => [s.id, defaultWerteSet(s.id)]));
+}
+
+// Stufe aus dem Klassennamen: 11, 12, 13, GK, LK → Sek II
+export function detectStufe(name) {
+  const n = String(name || '');
+  return /(^|\D)(11|12|13)(\D|$)/.test(n) || /\b(GK|LK)\b/i.test(n) ? 'sek2' : 'sek1';
 }
 
 // Häufigkeitswörter im Feedback (persönlich, ohne Zahlen)

@@ -1,8 +1,10 @@
 // Tests für das Bewertungsmodell (Häufigkeiten und Notenpunkte), das Feedback und die Migration.
 // Läuft nur im Arbeitsspeicher; es werden keine Daten gespeichert.
 
-import { S, newData, getClass, migrate, SCHEMA_VERSION, addEntries, setLessonCounts } from '../js/model.js';
-import { compute, freqOf, weakSek2, lessonInfo, valueFromReasons } from '../js/grading.js';
+import { S, newData, getClass, migrate, SCHEMA_VERSION, addEntries, setLessonCounts, snapshotWerte } from '../js/model.js';
+import { compute, freqOf, weakSek2, lessonInfo, valueFromReasons, periodsOf } from '../js/grading.js';
+import { detectStufe } from '../js/defaults.js';
+import { validateGroups, werteGroups } from '../js/werte.js';
 import { buildFeedbackText, goalSteps } from '../js/feedback.js';
 import { uid, addDays } from '../js/util.js';
 
@@ -21,7 +23,7 @@ const P = { start: '2026-01-01', end: '2026-12-31', label: 'Testzeitraum' };
 
 function fresh(cls, fach) {
   const g = S.data.groups.find(x => x.fach === fach && getClass(x.classId).name === cls);
-  Object.assign(g, { students: [{ id: 'a', vorname: 'Alex' }], entries: [], lessons: [], lessonsOff: [], tasks: [], periods: [] });
+  Object.assign(g, { students: [{ id: 'a', vorname: 'Alex' }], entries: [], lessons: [], lessonsOff: [], tasks: [], periods: [], closed: {} });
   delete g.legacyEinsatzUntil;
   return g;
 }
@@ -35,7 +37,7 @@ const run = g => compute(g, 'a', P);
 
 // ---------- Pflicht-Testfälle PB ----------
 
-for (const [cls, expected] of [['12 GK', [11, 12, 11, 8, 5]], ['8a', [2, 2, 2, 3, 4]]]) {
+for (const [cls, expected] of [['12 GK', [10, 11, 10, 5, 2]], ['8a', [2, 2, 2, 3, 4]]]) {
   const sek = cls === '12 GK' ? 'Sek II' : 'Sek I';
   const ds = dates(12);
   let g = fresh(cls, 'pb');
@@ -195,10 +197,10 @@ check('Häufigkeit: keine → null', freqOf(0, 20), null);
   // Neuberechnung: geänderte Einstellungen wirken sofort
   const g = fresh('8a', 'sport');
   lessons(g, dates(4));
-  const lv = S.data.settings.subjects.sport.cats.find(c => c.id === 'einsatzstufe').levels.find(l => l.id === 'befr');
-  lv.pts = 9;
+  const lv = S.data.settings.werte['sport-sek1'].levels;
+  lv.befr = 9;
   check('Neuberechnung mit geändertem Stufenwert (befriedigend = 9)', run(g).points, 9);
-  lv.pts = 8;
+  lv.befr = 8;
 }
 
 // ---------- Feedback ----------
@@ -280,10 +282,11 @@ check('Häufigkeit: keine → null', freqOf(0, 20), null);
   // Berechnete Einträge folgen geänderten Punktwerten
   g = fresh('8a', 'sport');
   addEntries(g, ['a'], { cat: 'einsatzstufe', level: 'befr', reasons: ['u1', 'd4'], computed: true, value: 8, date: ds[0] });
-  const gut = cfg.cats.find(c => c.id === 'einsatzstufe').levels.find(l => l.id === 'gut');
-  gut.pts = 12;
-  check('Neuberechnung: „gut“ = 12 → (12 + 5) ÷ 2 = 8,5', run(g).raw, 8.5);
-  gut.pts = 11;
+  const rp = S.data.settings.werte['sport-sek1'].reasonPts;
+  rp.gut = 12; // Punktwert der Baustein-Stufe „gut“ (Bewertungswerte Sport Sek I)
+  check('Neuberechnung: Bausteine „gut“ = 12 → (12 + 5) ÷ 2 = 8,5', run(g).raw, 8.5);
+  check('… die Einsatzstufe „gut“ selbst bleibt bei 11', (() => { const x = fresh('8a', 'sport'); lessons(x, dates(2)); for (const d of dates(2)) add(x, d, 'einsatzstufe', { level: 'gut', sign: 1 }); return run(x).raw; })(), 11);
+  rp.gut = 11;
 
   // Feedback ohne Zahlen, Bausteine mit Häufigkeitswort
   g = fresh('8a', 'sport');
@@ -293,6 +296,98 @@ check('Häufigkeit: keine → null', freqOf(0, 20), null);
   check('Feedback „Stunde einschätzen“: keine Zahlen', /\d/.test(text), false);
   check('Feedback: Baustein „zeitweise unkonzentriert“ mit Häufigkeitswort', text.includes('Du warst ab und zu zeitweise unkonzentriert.'), true);
   check('Nachweis-Zählung der Bausteine', run(g).steps.find(s => s.type === 'grund').reasons, { u1: 1, b3: 1 });
+}
+
+// ---------- Version 4.2: Bewertungswerte je Fach und Stufe ----------
+
+{
+  const ds = dates(12);
+  // PB Sek II (neue Grundwerte 5 / 7 / 8 / 10)
+  let g = fresh('12 GK', 'pb');
+  lessons(g, ds);
+  check('4.2 PB Sek II: keine Beiträge, keine Abzüge → 5 Punkte', run(g).points, 5);
+  for (const d of ds) add(g, d, 'rede', { level: 'I', sign: 1 });
+  check('4.2 PB Sek II: in jeder Stunde ein AFB-I-Beitrag, keine Abzüge → 10 Punkte', run(g).points, 10);
+  add(g, ds[0], 'rede', { level: 'II', sign: 1 });
+  add(g, ds[5], 'rede', { level: 'II', sign: 1 });
+  check('4.2 PB Sek II: dazu mehrfach AFB II → 11 Punkte', run(g).points, 11);
+  add(g, ds[1], 'stoerung', { sign: -1 });
+  add(g, ds[7], 'stoerung', { sign: -1 });
+  check('4.2 PB Sek II: dazu mehrfach Störungen (leicht) → 10 Punkte', run(g).points, 10);
+  // Zuordnung leicht/schwer je Satz: Störung in PB Sek II als „schwer“ → mehrfach −3
+  S.data.settings.werte['pb-sek2'].severity.stoerung = 'schwer';
+  check('4.2 Zuordnung je Stufe: Störung schwer (PB Sek II) → 8 Punkte', run(g).points, 8);
+  delete S.data.settings.werte['pb-sek2'].severity.stoerung;
+
+  // PB Sek I unverändert
+  g = fresh('8a', 'pb');
+  lessons(g, ds);
+  check('4.2 PB Sek I: keine Beiträge → 8 Punkte → Note 3 (unverändert)', [run(g).points, run(g).grade], [8, 3]);
+
+  // Sport Sek II
+  g = fresh('12 GK', 'sport');
+  lessons(g, ds);
+  check('4.2 Sport Sek II: alle Stunden Standard → 8 Punkte (unverändert)', run(g).points, 8);
+  // Abgeschlossener Zeitraum mit den Werten vom Abschluss
+  g.periods = [{ id: 'pc', name: 'Block A', start: '2026-01-01', end: '2026-12-31' }];
+  g.closed = { pc: { label: 'Block A', start: '2026-01-01', end: '2026-12-31', closedAt: 1, results: { a: { confirmed: true, grade: 8 } }, werte: snapshotWerte(g) } };
+  const pc = periodsOf(g).find(p => p.id === 'pc');
+  const closedBefore = compute(g, 'a', pc).points;
+  // Standard in den Einstellungen auf 5 ändern
+  const W = S.data.settings.werte['sport-sek2'];
+  const saved = JSON.stringify(W);
+  W.levels.befr = 5;
+  check('4.2 Sport Sek II nach Änderung des Standards auf 5 → alle Stunden Standard → 5 Punkte (sofort neu berechnet)', run(g).points, 5);
+  W.levels.befr = 8; W.defaultLevel = 'ausr';
+  check('4.2 … ebenso mit Standardstufe „ausreichend“ (5 Punkte)', run(g).points, 5);
+  check('4.2 … Sport Sek I bleibt bei 8 Punkten', (() => { const s = fresh('8a', 'sport'); lessons(s, ds); return run(s).points; })(), 8);
+  check('4.2 Abgeschlossener Zeitraum bleibt nach Werteänderung unverändert (8)', [closedBefore, compute(g, 'a', pc).points], [8, 8]);
+  check('4.2 … bestätigte Note bleibt', g.closed.pc.results.a.grade, 8);
+  Object.assign(W, JSON.parse(saved));
+  g.closed = {}; g.periods = [];
+
+  // Stufe aus dem Klassennamen
+  check('4.2 Stufe aus dem Namen (11, 12, 13, GK, LK → Sek II)', ['8a', '10c', '11', '12 GK', '13b', 'Q1 LK', 'GK Politik', '9d'].map(detectStufe),
+    ['sek1', 'sek1', 'sek2', 'sek2', 'sek2', 'sek2', 'sek2', 'sek1']);
+  // Prüfung: Stufen absteigend
+  const sportCfg = S.data.settings.subjects.sport;
+  const bad = JSON.parse(JSON.stringify(S.data.settings.werte['sport-sek1']));
+  bad.levels.gut = 15;
+  check('4.2 Prüfung: geordnete Standardwerte ohne Warnung', validateGroups(werteGroups('sport', sportCfg), S.data.settings.werte['sport-sek1']), []);
+  check('4.2 Prüfung: gut > sehr gut → Warnung', validateGroups(werteGroups('sport', sportCfg), bad).length, 1);
+  const badPb = JSON.parse(JSON.stringify(S.data.settings.werte['pb-sek2']));
+  badPb.baseByFreq.haeufig = 6;
+  check('4.2 Prüfung: häufig < mehrfach → Warnung', validateGroups(werteGroups('pb', S.data.settings.subjects.pb), badPb).length, 1);
+}
+
+// ---------- Migration v5 → v6 ----------
+
+{
+  const d = newData();
+  d.schemaVersion = 5;
+  delete d.settings.werte;
+  delete d.settings.werteLog;
+  d.settings.deductions = {
+    leicht: { vereinzelt: 0, mehrfach: -2, haeufig: -3, regelmaessig: -6, durchgehend: -6 },
+    schwer: { vereinzelt: -1, mehrfach: -3, haeufig: -6, regelmaessig: -9, durchgehend: -9 },
+  };
+  d.settings.subjects.sport.cats.find(c => c.id === 'einsatzstufe').levels.find(l => l.id === 'gut').pts = 12;
+  d.settings.subjects.pb.baseByFreq.keine = 7;
+  for (const c of d.classes) c.sek2 = c.name === '12 GK'; // alte Einstellung an der Klasse
+  for (const g of d.groups) delete g.stufe;
+  const sport12 = d.groups.find(g => g.fach === 'sport' && d.classes.find(c => c.id === g.classId).name === '12 GK');
+  sport12.closed = { b1: { label: 'Block 1', start: '2026-09-01', end: '2026-09-30', closedAt: 5, results: {} } };
+  const m = migrate(JSON.parse(JSON.stringify(d)));
+  const W = m.settings.werte;
+  const stufe = name => m.groups.filter(g => m.classes.find(c => c.id === g.classId).name === name).map(g => g.stufe);
+  check('Migration v5→v6: Datenformat', m.schemaVersion, SCHEMA_VERSION);
+  check('… vier Wertesätze', Object.keys(W).sort(), ['pb-sek1', 'pb-sek2', 'sport-sek1', 'sport-sek2']);
+  check('… eigene Werte übernommen (Sport gut = 12 in Sek I und II, Abzug leicht mehrfach −2)', [W['sport-sek1'].levels.gut, W['sport-sek2'].levels.gut, W['pb-sek1'].deductions.leicht.mehrfach, W['pb-sek2'].deductions.leicht.mehrfach], [12, 12, -2, -2]);
+  check('… PB Sek I behält den Grundwert, PB Sek II bekommt die neuen (5 / 7 / 8 / 10)', [W['pb-sek1'].baseByFreq.keine, W['pb-sek2'].baseByFreq.keine, W['pb-sek2'].baseByFreq.mehrfach, W['pb-sek2'].baseByFreq.haeufig, W['pb-sek2'].baseByFreq.regelmaessig], [7, 5, 7, 8, 10]);
+  check('… alte Abzugstabelle entfernt, Verlauf angelegt', [m.settings.deductions, m.settings.werteLog], [undefined, []]);
+  check('… Stufe je Lerngruppe aus der bisherigen Klassen-Einstellung', [stufe('12 GK'), stufe('8a')], [['sek2', 'sek2'], ['sek1', 'sek1']]);
+  check('… abgeschlossener Zeitraum bekommt die Werte vom Umstellungszeitpunkt', m.groups.find(g => g.id === sport12.id).closed.b1.werte.set.levels.gut, 12);
+  check('… zweimal ausführen ändert nichts', JSON.stringify(migrate(JSON.parse(JSON.stringify(m)))), JSON.stringify(m));
 }
 
 // ---------- Migration v4 → v5 ----------

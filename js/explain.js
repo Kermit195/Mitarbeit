@@ -1,16 +1,18 @@
 // Bewertungsmaßstab pro Fach – ohne Schülerdaten (Stufen, Kategorien, Häufigkeiten, Notenschlüssel, Beschreibungen)
 
 import { h } from './util.js';
-import { S } from './model.js';
+import { S, cfgFor } from './model.js';
 import { GRADE_WORDS, FREQ, FREQ_LABELS } from './defaults.js';
 import { catOf } from './grading.js';
 
 const signed = x => (x > 0 ? `+${x}` : x < 0 ? `−${Math.abs(x)}` : '0');
 
-export function scaleView(fach, sek2) {
+// stufe: 'sek1' | 'sek2' – es gelten die aktuellen Bewertungswerte dieser Stufe
+export function scaleView(fach, stufe) {
+  const sek2 = stufe === 'sek2' || stufe === true;
   const st = S.data.settings;
-  const cfg = st.subjects[fach];
-  const f = st.freq;
+  const cfg = cfgFor(fach, sek2 ? 'sek2' : 'sek1');
+  const f = cfg.freq;
   const freqTable = h('table.scale-table', h('tbody',
     h('tr', h('td', 'vereinzelt'), h('td', `genau eine Stunde oder bis ${f.vereinzelt} % der gewerteten Stunden`)),
     h('tr', h('td', 'mehrfach'), h('td', `bis ${f.mehrfach} %`)),
@@ -20,7 +22,7 @@ export function scaleView(fach, sek2) {
 
   const dedTable = h('table.scale-table',
     h('thead', h('tr', h('th', ''), FREQ.map(k => h('th', FREQ_LABELS[k])))),
-    h('tbody', ['leicht', 'schwer'].map(sev => h('tr', h('td', sev), FREQ.map(k => h('td', signed(Number(st.deductions[sev][k]))))))));
+    h('tbody', ['leicht', 'schwer'].map(sev => h('tr', h('td', sev), FREQ.map(k => h('td', signed(Number(cfg.deductions[sev][k]))))))));
 
   const cats = { leicht: [], schwer: [], plus: [] };
   for (const c of cfg.cats) {
@@ -37,14 +39,14 @@ export function scaleView(fach, sek2) {
   const keyTable = sek2
     ? h('p', 'Notenpunkte 0–15 direkt aus dem Ergebnis. ', h('strong', '4 Punkte oder weniger: schwach ausreichend – eine Häufung kann Folgen für die Zulassung zum Abitur haben.'))
     : h('table.scale-table', h('thead', h('tr', h('th', 'Note'), h('th', 'ab Notenpunkten'))),
-      h('tbody', [...st.keys.sek1].sort((a, b) => a.grade - b.grade).map(k => h('tr', h('td', `${k.grade} (${GRADE_WORDS[k.grade]})`), h('td', String(k.min)))),
+      h('tbody', [...cfg.keys.sek1].sort((a, b) => a.grade - b.grade).map(k => h('tr', h('td', `${k.grade} (${GRADE_WORDS[k.grade]})`), h('td', String(k.min)))),
         h('tr', h('td', '6 (ungenügend)'), h('td', 'darunter'))));
 
   let grund, zuschlaege;
   if (fach === 'sport') {
     const levels = catOf(cfg, 'einsatzstufe').levels;
     grund = [
-      h('p', 'Grundwert ist der Durchschnitt der Einsatzstufen aller gewerteten Stunden. Ohne Eintrag gilt die Standardstufe „befriedigend“. Stunden mit vergessenen Sportsachen, zu langen Fingernägeln oder unentschuldigter Befreiung zählen hier nicht mit – sie wirken als schwere Abzugskategorie.'),
+      h('p', `Grundwert ist der Durchschnitt der Einsatzstufen aller gewerteten Stunden. Ohne Eintrag gilt die Standardstufe „${(levels.find(l => l.id === cfg.defaultLevel) || {}).label || 'befriedigend'}“. Stunden mit vergessenen Sportsachen, zu langen Fingernägeln oder unentschuldigter Befreiung zählen hier nicht mit – sie wirken als Abzugskategorie.`),
       h('table.scale-table', h('tbody', levels.map(l => h('tr', h('td', `${l.label}${l.id === cfg.defaultLevel ? ' (Standard)' : ''}`), h('td', String(l.pts)), h('td', l.desc || ''))))),
     ];
     zuschlaege = [
@@ -54,7 +56,7 @@ export function scaleView(fach, sek2) {
   } else {
     grund = [
       h('p', 'Grundwert aus der Häufigkeit der Stunden mit mindestens einem Redebeitrag („Hausaufgaben vorgetragen“ zählt als Beitrag):'),
-      h('p', `keine / vereinzelt ${cfg.baseByFreq.vereinzelt} · mehrfach ${cfg.baseByFreq.mehrfach} · häufig ${cfg.baseByFreq.haeufig} · regelmäßig / durchgehend ${cfg.baseByFreq.regelmaessig}`),
+      h('p', `keine ${cfg.baseByFreq.keine} · vereinzelt ${cfg.baseByFreq.vereinzelt} · mehrfach ${cfg.baseByFreq.mehrfach} · häufig ${cfg.baseByFreq.haeufig} · regelmäßig ${cfg.baseByFreq.regelmaessig} · durchgehend ${cfg.baseByFreq.durchgehend}`),
     ];
     zuschlaege = [
       h('p', `Qualität (Stunden mit Beitrag in AFB II oder III): mehrfach +${cfg.quality.mehrfach} · häufig +${cfg.quality.haeufigII} · häufig AFB III +${cfg.quality.haeufigIII} (statt +${cfg.quality.haeufigII})`),

@@ -1,7 +1,7 @@
 // Ansicht einer Lerngruppe (Klasse + Fach) mit Reitern
 
 import { h, today, fmtShort } from '../util.js';
-import { S, save, getGroup, getClass, groupsOfClass, sortedStudents, studentLabel, isSek2, subjCfg } from '../model.js';
+import { S, save, getGroup, getClass, groupsOfClass, sortedStudents, studentLabel, isSek2, stufeOf, subjCfg } from '../model.js';
 import { scaleView } from '../explain.js';
 import { presentScale } from './present.js';
 import { go, render } from '../nav.js';
@@ -57,7 +57,7 @@ export function renderGroup(root, v) {
 
   const scaleBtn = h('button.btn.ghost', {
     type: 'button', title: 'Bewertungsmaßstab für die Klasse zeigen (ohne Schülerdaten)',
-    onClick: () => presentScale(scaleView(g.fach, isSek2(g))),
+    onClick: () => presentScale(scaleView(g.fach, stufeOf(g))),
   }, 'Maßstab');
   const calBtn = h('button.btn.ghost.cal-btn', {
     type: 'button', title: 'Kalender: vergangene Stunden aufrufen und bearbeiten', 'aria-label': 'Kalender',

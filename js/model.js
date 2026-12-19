@@ -5,18 +5,20 @@ import {
   deriveKey, deriveBits, importAesKey, generateDeviceKey, encryptBytes, decryptBytes,
   encryptJSON, decryptJSON, randomBytes, toB64, fromB64, ITERATIONS,
 } from './crypto.js';
-import { defaultSettings, DEFAULT_CLASSES, SUBJECT_ORDER, sportConfig, pbConfig, defaultKeys, defaultOfficial, defaultReasons } from './defaults.js';
+import { defaultSettings, DEFAULT_CLASSES, SUBJECT_ORDER, sportConfig, pbConfig, defaultKeys, defaultOfficial, defaultReasons, defaultDeductions, defaultFreq, detectStufe, WERTE_SETS } from './defaults.js';
 import { uid, today, addDays, daysBetween, currentLesson } from './util.js';
+import { applyWerte, setId, werteFromConfig, clone } from './werte.js';
 
 // Bei Änderungen am Datenformat: SCHEMA_VERSION erhöhen und unten eine Migration ergänzen.
 // Vor jeder Migration bleibt der alte verschlüsselte Stand als „pre_migration_s<n>“ erhalten.
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 const MIGRATIONS = {
   2: migrateTo2,
   3: migrateTo3,
   4: migrateTo4,
   5: migrateTo5,
+  6: migrateTo6,
 };
 
 // S.meta: Schlüsselinformationen (v2) oder – vor dem Update – die alten Passwort-Metadaten
@@ -398,6 +400,25 @@ function migrateTo5(d) {
   for (const g of d.groups) if (!Array.isArray(g.lessonsOff)) g.lessonsOff = [];
 }
 
+// Version 5 → 6: vier getrennte Wertesätze (Sport/PB × Sek I/II), Stufe je Lerngruppe, Werte-Kopie abgeschlossener Zeiträume
+function migrateTo6(d) {
+  const st = d.settings;
+  const subj = st.subjects || {};
+  const ded = st.deductions || defaultDeductions();
+  st.werte = {};
+  for (const s of WERTE_SETS) st.werte[s.id] = werteFromConfig(s.fach, subj[s.fach], ded, s.stufe);
+  delete st.deductions;
+  if (!Array.isArray(st.werteLog)) st.werteLog = [];
+  const shared = { freq: st.freq || defaultFreq(), keys: st.keys || defaultKeys() };
+  for (const g of d.groups) {
+    const cls = (d.classes || []).find(c => c.id === g.classId);
+    g.stufe = cls && cls.sek2 ? 'sek2' : 'sek1'; // bisherige Einstellung der Klasse übernehmen
+    for (const rec of Object.values(g.closed || {})) {
+      if (rec && rec.closedAt && !rec.werte) rec.werte = clone({ stufe: g.stufe, set: st.werte[setId(g.fach, g.stufe)], ...shared });
+    }
+  }
+}
+
 function carryConfig4(n, o, fach) {
   if (o.thresholds) for (const k of Object.keys(n.thresholds)) if (Number.isFinite(o.thresholds[k])) n.thresholds[k] = o.thresholds[k];
   if (Number.isFinite(o.periodWeeks)) n.periodWeeks = o.periodWeeks;
@@ -532,14 +553,15 @@ export function rotatePlan(sp) {
 
 export function newData() {
   const d = { schemaVersion: SCHEMA_VERSION, created: Date.now(), settings: defaultSettings(), classes: [], groups: [] };
-  for (const c of DEFAULT_CLASSES) addClass(d, c.name, c.subjects, c.sek2);
+  for (const c of DEFAULT_CLASSES) addClass(d, c.name, c.subjects);
   return d;
 }
 
-export function newGroup(classId, fach) {
+export function newGroup(classId, fach, stufe = 'sek1') {
   const plan = { id: uid(), name: 'Reihen', pos: {}, scale: 0.75 };
   return {
     id: uid(), classId, fach,
+    stufe,               // 'sek1' | 'sek2' – bestimmt Wertesatz und Notenanzeige
     students: [],
     entries: [],
     lessons: [],         // angelegte Unterrichtstage (JJJJ-MM-TT)
@@ -553,15 +575,15 @@ export function newGroup(classId, fach) {
   };
 }
 
-export function addClass(d, name, subjects, sek2) {
-  const cls = { id: uid(), name, sek2: !!sek2 };
+export function addClass(d, name, subjects) {
+  const cls = { id: uid(), name };
   d.classes.push(cls);
-  for (const f of subjects) d.groups.push(newGroup(cls.id, f));
+  for (const f of subjects) d.groups.push(newGroup(cls.id, f, detectStufe(name)));
   return cls;
 }
 
 export function resetGroup(g) {
-  const fresh = newGroup(g.classId, g.fach);
+  const fresh = newGroup(g.classId, g.fach, g.stufe);
   fresh.id = g.id;
   Object.keys(g).forEach(k => delete g[k]);
   Object.assign(g, fresh);
@@ -574,8 +596,28 @@ export const getClass = id => S.data.classes.find(c => c.id === id);
 export const groupsOfClass = cid => S.data.groups
   .filter(g => g.classId === cid)
   .sort((a, b) => SUBJECT_ORDER.indexOf(a.fach) - SUBJECT_ORDER.indexOf(b.fach));
-export const subjCfg = g => S.data.settings.subjects[g.fach];
-export const isSek2 = g => !!getClass(g.classId)?.sek2;
+export const stufeOf = g => (g.stufe === 'sek2' || g.stufe === 'sek1' ? g.stufe : getClass(g.classId)?.sek2 ? 'sek2' : 'sek1');
+export const isSek2 = g => stufeOf(g) === 'sek2';
+
+// Wirksame Konfiguration einer Lerngruppe: Texte/Kategorien des Fachs + Zahlen aus dem Wertesatz ihrer Stufe.
+// Für einen abgeschlossenen Zeitraum gelten die beim Abschließen gespeicherten Werte.
+export function subjCfg(g, p) {
+  const st = S.data.settings;
+  const snap = p && p.rec && p.rec.closedAt && p.rec.werte;
+  if (snap && snap.set) return applyWerte(st.subjects[g.fach], g.fach, snap.set, { freq: snap.freq || st.freq, keys: snap.keys || st.keys });
+  return cfgFor(g.fach, stufeOf(g));
+}
+export const cfgFor = (fach, stufe) => {
+  const st = S.data.settings;
+  return applyWerte(st.subjects[fach], fach, st.werte && st.werte[setId(fach, stufe)], st);
+};
+
+// Kopie der verwendeten Werte beim Abschließen eines Zeitraums
+export function snapshotWerte(g) {
+  const st = S.data.settings;
+  const stufe = stufeOf(g);
+  return clone({ stufe, set: st.werte[setId(g.fach, stufe)], freq: st.freq, keys: st.keys });
+}
 export const findStudent = (g, sid) => g.students.find(s => s.id === sid);
 export const studentLabel = st => st ? (st.kuerzel ? `${st.vorname} ${st.kuerzel}` : st.vorname) : '(gelöscht)';
 export const sortedStudents = g => [...g.students].sort((a, b) =>
