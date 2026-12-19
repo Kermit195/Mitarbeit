@@ -103,7 +103,49 @@ export function pbWerte(stufe = 'sek1') {
     writtenPlus: 1,
     deductions: defaultDeductions(),
     severity: {},
+    // „Stunde einschätzen“ (ab 4.3): Punktwerte der Stufen, Übersetzung Stufe → Beitrag/AFB, Merkmale
+    assessPts: { sg: 14, gut: 11, befr: 8, ausr: 5, mang: 2, ung: 0 },
+    assessAfb: defaultAssessAfb(),
+    merkmale: defaultMerkmale(),
   };
+}
+
+// Stufen der PB-Einschätzung
+export const ASSESS_LEVELS = [
+  { id: 'sg', label: 'sehr gut' }, { id: 'gut', label: 'gut' }, { id: 'befr', label: 'befriedigend' },
+  { id: 'ausr', label: 'ausreichend' }, { id: 'mang', label: 'mangelhaft' }, { id: 'ung', label: 'ungenügend' },
+];
+// Stufe → Stunde mit Beitrag auf AFB-Niveau ('' = kein Beitrag)
+export const defaultAssessAfb = () => ({ sg: 'III', gut: 'II', befr: 'I', ausr: '', mang: '', ung: '' });
+
+// Merkmale der PB-Einschätzung. link: verknüpfte Kategorie, zählt als Eintrag dieser Stunde.
+// fb: Feedback-Satz ({freq} = Häufigkeitswort, am Satzanfang groß), tone: „gelungen“ oder „arbeiten“.
+export function defaultMerkmale() {
+  const kom = { cat: 'kommunikation', sign: 1 }, arb = { cat: 'arbeitsverhalten', sign: -1 }, st = { cat: 'stoerung', sign: -1 };
+  const m = (id, level, text, fb, link = null) => ({ id, level, text, fb, link, tone: ['sg', 'gut', 'befr'].includes(level) ? 'gelungen' : 'arbeiten' });
+  return [
+    m('m1', 'sg', 'bringt eigenständige, begründete Urteile ein', '{freq} hast du eigenständige, begründete Urteile eingebracht.'),
+    m('m2', 'sg', 'bezieht sich kritisch und weiterführend auf Beiträge anderer', '{freq} hast du dich kritisch und weiterführend auf Beiträge anderer bezogen.'),
+    m('m3', 'sg', 'verwendet Fachsprache sicher', '{freq} hast du Fachsprache sicher verwendet.'),
+    m('m4', 'sg', 'bringt neue Perspektiven oder weiterführende Fragen ein', '{freq} hast du neue Perspektiven oder weiterführende Fragen eingebracht.'),
+    m('m5', 'gut', 'erklärt und ordnet Sachverhalte selbstständig ein', '{freq} hast du Sachverhalte selbstständig erklärt und eingeordnet.'),
+    m('m6', 'gut', 'beteiligt sich häufig ohne Aufforderung', '{freq} hast du dich ohne Aufforderung am Unterricht beteiligt.'),
+    m('m7', 'gut', 'arbeitet in Partner- und Gruppenphasen produktiv', '{freq} hast du in Partner- und Gruppenphasen produktiv gearbeitet.', kom),
+    m('m8', 'gut', 'geht auf Beiträge anderer ein', '{freq} bist du auf Beiträge anderer eingegangen.', kom),
+    m('m9', 'befr', 'gibt Inhalte korrekt wieder', '{freq} hast du Inhalte korrekt wiedergegeben.'),
+    m('m10', 'befr', 'beteiligt sich gelegentlich ohne Aufforderung', '{freq} hast du dich von dir aus gemeldet.'),
+    m('m11', 'befr', 'arbeitet in Arbeitsphasen zuverlässig mit', '{freq} hast du in Arbeitsphasen zuverlässig mitgearbeitet.'),
+    m('m12', 'ausr', 'beteiligt sich nur nach Aufforderung', '{freq} hast du dich nur nach Aufforderung beteiligt.'),
+    m('m13', 'ausr', 'überwiegend stille Mitarbeit', '{freq} hast du überwiegend still mitgearbeitet.'),
+    m('m14', 'ausr', 'Beiträge mit deutlichen fachlichen Lücken', '{freq} hatten deine Beiträge deutliche fachliche Lücken.'),
+    m('m15', 'ausr', 'beginnt Aufgaben verzögert', '{freq} hast du Aufgaben verzögert begonnen.', arb),
+    m('m16', 'mang', 'beteiligt sich auch nach Aufforderung kaum', '{freq} hast du dich auch nach Aufforderung kaum beteiligt.'),
+    m('m17', 'mang', 'arbeitet in Arbeitsphasen nicht mit', '{freq} hast du in Arbeitsphasen nicht mitgearbeitet.', arb),
+    m('m18', 'mang', 'Nebengespräche, abgelenkt', '{freq} warst du durch Nebengespräche abgelenkt.', st),
+    m('m19', 'mang', 'Handynutzung', '{freq} hast du im Unterricht dein Handy genutzt.', st),
+    m('m20', 'ung', 'verweigert die Mitarbeit', '{freq} hast du die Mitarbeit verweigert.', arb),
+    m('m21', 'ung', 'stört den Unterricht wiederholt', '{freq} hast du den Unterricht wiederholt gestört.', st),
+  ];
 }
 
 export const defaultWerteSet = id => (id.startsWith('sport') ? sportWerte() : pbWerte(id.endsWith('sek2') ? 'sek2' : 'sek1'));
@@ -313,6 +355,7 @@ export function pbConfig() {
     selfScale: ['trifft noch nicht zu', 'trifft teilweise zu', 'trifft überwiegend zu', 'trifft voll zu'],
     cats: [
       { id: 'abwesend', label: 'Nicht anwesend', section: 'anwesenheit', neutral: true, hint: 'wertungsfrei; Hausaufgaben und Schriftliches dieses Tages: „nicht anwesend“' },
+      assessCat(),
       {
         id: 'rede', label: 'Redebeitrag', section: 'rede',
         hint: 'I wiedergeben · II erklären/analysieren · III beurteilen/Stellung nehmen',
@@ -390,8 +433,17 @@ export function pbConfig() {
   };
 }
 
+// PB: „Stunde einschätzen“ – Stufe aus Merkmalen (Punktwerte, AFB-Zuordnung und Merkmale stehen im Wertesatz)
+export function assessCat() {
+  return {
+    id: 'einschaetzung', label: 'Stunde einschätzen', section: 'anwesenheit', kind: 'assess',
+    hint: 'Merkmale antippen – die Stufe wird daraus berechnet',
+    levels: ASSESS_LEVELS.map(l => ({ ...l })),
+  };
+}
+
 // Kategorien, die die App selbst benötigt (nicht löschbar)
 export const SYSTEM_CATS = [
   'abwesend', 'befreit', 'eingeschraenkt', 'einsatzstufe', 'vergessen', 'naegel',
-  'passivaufgabe', 'rede', 'hausaufgaben', 'notiz',
+  'passivaufgabe', 'rede', 'hausaufgaben', 'notiz', 'einschaetzung',
 ];

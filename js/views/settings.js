@@ -276,7 +276,7 @@ function subjectSection(fach) {
 
   parts.push(h('h3', 'Kategorien'));
   parts.push(h('p.muted', 'Wirkung jeder Kategorie, Feedback-Satz ({freq} = Häufigkeitswort) und Ziel-Satz. Änderungen wirken sofort auf alle nicht bestätigten Noten.'));
-  for (const c of cfg.cats) if (c.kind !== 'notiz' && c.kind !== 'base') parts.push(catEditor(fach, cfg, c));
+  for (const c of cfg.cats) if (c.kind !== 'notiz' && c.kind !== 'base' && c.kind !== 'assess') parts.push(catEditor(fach, cfg, c));
   parts.push(h('div.btnrow.left', btn('＋ Kategorie hinzufügen', () => {
     const sec = fach === 'sport' ? 'abzug' : 'weitere';
     cfg.cats.push({ id: 'c' + uid(), label: 'Neue Kategorie', section: sec, minus: 'leicht', custom: true, subs: [], fb: 'Bei „Neue Kategorie“ gab es {freq} Abzüge.', ziel: 'Achte auf „Neue Kategorie“.' });

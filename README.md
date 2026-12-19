@@ -10,7 +10,45 @@ Mit dieser App erfasst du die Mitarbeit von Schüler:innen in **Sport** und **Po
 
 ---
 
-## Neu in Version 4.2.0: Bewertungswerte für Sek I und Sek II
+## Neu in Version 4.3.0: Stunde einschätzen in PB
+
+- **Eintragsmenü PB:** Direkt unter „Nicht anwesend“ steht **„Stunde einschätzen“ → „Merkmale ›“**.
+  - Die Merkmale sind nach Stufe gruppiert (sehr gut bis ungenügend). Mehrere lassen sich antippen, dazu ein Freitext.
+  - Das geht auch mit Mehrfachauswahl und für vergangene Stunden über den Kalender.
+  - Gibt es für die Stunde schon eine Einschätzung, fragt die App vor dem Ersetzen nach.
+- **Berechnung:**
+  1. Die Stufe ist der Durchschnitt der Punktwerte der gewählten Merkmale (sehr gut 14 · gut 11 · befriedigend 8 · ausreichend 5 · mangelhaft 2 · ungenügend 0). Angezeigt wird die nächstliegende Stufe, bei Gleichstand die schlechtere, mit dem Hinweis „berechnet aus Merkmalen“. Vor dem Speichern lässt sie sich ändern.
+  2. Die Stufe zählt im PB-Modell als Stunde mit Beitrag: sehr gut → AFB III, gut → AFB II, befriedigend → AFB I, ausreichend und schlechter → kein Beitrag. Diese Zuordnung ist je PB-Wertesatz einstellbar.
+  3. **Verknüpfte Merkmale** zählen als Eintrag ihrer Kategorie in dieser Stunde, mit Zuschlag oder Abzug wie ein manueller Eintrag:
+     - Kommunikation und Zusammenarbeit +: „arbeitet in Partner- und Gruppenphasen produktiv“, „geht auf Beiträge anderer ein“.
+     - Arbeitsverhalten: „beginnt Aufgaben verzögert“, „arbeitet in Arbeitsphasen nicht mit“, „verweigert die Mitarbeit“.
+     - Störung: „Nebengespräche, abgelenkt“, „Handynutzung“, „stört den Unterricht wiederholt“.
+  4. **Mit manuellen Einträgen zusammen, ohne Doppelzählung:** Eine Stunde hat einen Beitrag, wenn es eine Einschätzung mit Beitrag ODER einen Redebeitrag gibt. Es zählt das höhere AFB-Niveau. Jede Kategorie zählt pro Stunde höchstens einmal.
+  5. Gespeichert werden Stufe, Merkmale und Freitext.
+- **Qualitätszuschläge (Klarstellung):** „häufig“ heißt „häufig oder öfter“ und schließt regelmäßig und durchgehend ein.
+  - Mehrfach Stunden mit AFB II/III: +1.
+  - Häufig oder öfter AFB II/III: +2.
+  - Häufig oder öfter AFB III: +4, statt der +2.
+- **Beispiele:**
+  - PB Sek I, jede Stunde „gut“ → 11 + 2 = 13 → Note 1.
+  - PB Sek II, jede Stunde „gut“ → 10 + 2 = 12 Punkte.
+  - PB Sek I, jede Stunde „befriedigend“ → 11 → Note 2.
+- **Einstellungen:** Unter *Bewertungswerte* (Reiter PB Sek I und PB Sek II) gibt es drei Bereiche:
+  - die Punktwerte der Stufen;
+  - die Zuordnung Stufe → Beitrag/AFB;
+  - die **Merkmale**. Für jedes Merkmal lassen sich Text, Stufe, verknüpfte Kategorie und Feedback-Satz ändern. Merkmale lassen sich hinzufügen oder entfernen.
+  - Beide Sätze haben dieselben Standard-Merkmale. „Merkmale von Sek I/II übernehmen“ kopiert sie in den anderen Satz.
+  - Speichern geht wie bei allen Bewertungswerten: mit Prüfung, Vorschau und Änderungsverlauf.
+- **Nachweis:** Die Tabelle „Stunden“ zeigt je Stunde:
+  - die Einschätzung, mit „berechnet aus Merkmalen“ und dem Wert;
+  - die Merkmale und den Freitext;
+  - die daraus abgeleiteten Einträge (Beitrag mit AFB-Niveau, verknüpfte Kategorien);
+  - die manuellen Einträge.
+  - Darunter steht, wie oft jedes Merkmal gewählt wurde. Zahlen gibt es nur hier.
+- **Feedback:** Gewählte Merkmale erscheinen als Belege in Du-Form, ohne Zahlen, z. B. „Häufig hast du Sachverhalte selbstständig erklärt und eingeordnet.“
+- **Datenformat 7:** Vor der Umstellung legt die App eine interne Kopie an. Ältere Sicherungen werden beim Laden genauso umgestellt. Einträge und eigene Werte bleiben erhalten.
+
+## Version 4.2.0: Bewertungswerte für Sek I und Sek II
 
 - **Stufe je Lerngruppe:** Jede Lerngruppe ist Sek I oder Sek II.
   - Beim Anlegen erkennt die App die Stufe am Klassennamen: 11, 12, 13, GK, LK → Sek II.
@@ -213,7 +251,7 @@ GitHub Pages stellt die App-Dateien nur bereit. **Schülerdaten landen nie auf G
 
 **Neue Version veröffentlichen:**
 1. Geänderte Dateien hochladen (**Add file → Upload files**, gleiche Ordnerstruktur).
-2. In `sw.js` die Zeile `const VERSION = '…';` erhöhen (aktuell `4.2.0`).
+2. In `sw.js` die Zeile `const VERSION = '…';` erhöhen (aktuell `4.3.0`).
 3. Neue App-Dateien in `ASSETS` in `sw.js` eintragen.
 4. Bei Änderungen am Datenformat: `SCHEMA_VERSION` in `js/model.js` erhöhen und eine Migration in `MIGRATIONS` ergänzen.
 

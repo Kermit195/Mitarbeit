@@ -37,6 +37,7 @@ export function entryEffect(cfg, e) {
   const c = catOf(cfg, e.cat);
   if (!c || c.neutral) return null;
   if (c.kind === 'base') return { type: 'base' };
+  if (c.kind === 'assess') return null; // PB-Einschätzung: Wirkung entsteht in lessonInfo (Beitrag/AFB, verknüpfte Kategorien)
   if (c.kind === 'zero') return { type: c.minus || 'schwer', key: c.id, zero: true };
   if (c.levels) {
     const l = levelOf(cfg, e);
@@ -76,6 +77,10 @@ export function entryLabel(cfg, e) {
     const x = einsatzOf(cfg, e);
     const lv = c.levels.find(y => y.id === x.level);
     s = `Einsatz ${lv ? lv.label : x.level || '?'}` + (x.computed ? ` (${fmtValue(x.value)}, berechnet aus Begründungen)` : '');
+  } else if (c.kind === 'assess') {
+    const x = assessOf(cfg, e);
+    const lv = c.levels.find(y => y.id === x.level);
+    s = `Einschätzung ${lv ? lv.label : x.level || '?'}` + (x.computed ? ` (${fmtValue(x.value)}, berechnet aus Merkmalen)` : '');
   }
   else if (l) s = l.label === c.label ? c.label : `${c.label}${l.label === '+' ? ' +' : ` ${l.label}`}`;
   else if (!c.neutral && !c.kind && c.plus && c.minus) s += e.sign > 0 ? ' +' : ' −';
@@ -215,6 +220,40 @@ export function einsatzOf(cfg, e, fallbackLevel) {
   return { level: id, value: levelPts(levels, id) ?? def, computed: false };
 }
 
+// ---------- PB: „Stunde einschätzen“ mit Merkmalen ----------
+
+export const AFB_RANK = { I: 1, II: 2, III: 3 };
+export const AFB_NAME = { 1: 'AFB I', 2: 'AFB II', 3: 'AFB III' };
+export const merkmaleOf = cfg => (Array.isArray(cfg.merkmale) ? cfg.merkmale : []);
+export const merkmalById = (cfg, id) => merkmaleOf(cfg).find(m => m.id === id) || null;
+
+// Auswahlliste einer Kategorie: Sport-Einsatzstufe → Textbausteine, PB-Einschätzung → Merkmale
+export const itemsOf = (cfg, c) => (c && c.kind === 'assess' ? merkmaleOf(cfg) : c && c.kind === 'base' ? reasonsOf(cfg) : []);
+export const itemText = (cfg, c, id) => ((itemsOf(cfg, c).find(r => r.id === id)) || {}).text || id;
+
+// Wert aus Merkmalen: Durchschnitt der Punktwerte ihrer Stufen (Wertesatz) → nächstliegende Stufe
+export function valueFromMerkmale(cfg, ids) {
+  const c = catOf(cfg, 'einschaetzung');
+  if (!c) return null;
+  const pts = (ids || []).map(id => merkmalById(cfg, id)).filter(Boolean).map(m => levelPts(c.levels, m.level)).filter(x => x !== null);
+  if (!pts.length) return null;
+  const value = pts.reduce((a, b) => a + b, 0) / pts.length;
+  return { value, level: nearestLevel(c.levels, value) };
+}
+export const valueFromItems = (cfg, c, ids) => (c && c.kind === 'assess' ? valueFromMerkmale(cfg, ids) : valueFromReasons(cfg, ids));
+
+// Einschätzung einer Stunde: { level, value, computed }
+export function assessOf(cfg, e) {
+  const c = catOf(cfg, 'einschaetzung');
+  const levels = c ? c.levels : [];
+  if (e.computed) {
+    const r = valueFromMerkmale(cfg, e.reasons);
+    if (r) return { level: r.level.id, value: r.value, computed: true };
+    if (Number.isFinite(e.value)) return { level: e.level, value: e.value, computed: true };
+  }
+  return { level: e.level, value: levelPts(levels, e.level), computed: false };
+}
+
 // ---------- Stunde einer Person ----------
 
 const defaultLevelId = (g, cfg, date) => (g.legacyEinsatzUntil && date <= g.legacyEinsatzUntil ? cfg.legacyLevel : cfg.defaultLevel);
@@ -236,11 +275,33 @@ export function lessonInfo(g, sid, date, cfg = subjCfg(g)) {
   const effects = day.map(e => ({ e, eff: entryEffect(cfg, e) })).filter(x => x.eff);
   const zero = unexcused || effects.some(x => x.eff.zero);
   let level = null, levelEntry = null, value = null, computed = false;
+  let assess = null, afb = 0;
   if (g.fach === 'sport') {
     levelEntry = [...day].reverse().find(e => catOf(cfg, e.cat)?.kind === 'base') || null;
     ({ level, value, computed } = einsatzOf(cfg, levelEntry, defaultLevelId(g, cfg, date)));
+  } else {
+    // Einschätzung → Stunde mit Beitrag auf AFB-Niveau; verknüpfte Kategorien der Merkmale als Einträge dieser Stunde.
+    // Zusammenführen: Beitrag, wenn Einschätzung ODER Redebeitrag; Niveau = das höhere; jede Kategorie zählt pro Stunde einmal (in compute).
+    const ae = [...day].reverse().find(e => catOf(cfg, e.cat)?.kind === 'assess') || null;
+    if (ae) {
+      const a = assessOf(cfg, ae);
+      const rank = AFB_RANK[(cfg.assessAfb || {})[a.level]] || 0;
+      const derived = [];
+      if (rank) effects.push({ e: ae, eff: { type: 'beitrag', key: 'einschaetzung', derived: true } });
+      for (const id of ae.reasons || []) {
+        const m = merkmalById(cfg, id);
+        if (!m || !m.link || !m.link.cat) continue;
+        const eff = entryEffect(cfg, { cat: m.link.cat, sign: m.link.sign, level: m.link.level });
+        if (!eff) continue;
+        effects.push({ e: ae, eff: { ...eff, derived: true }, merkmal: m.id });
+        derived.push({ key: eff.key, type: eff.type, merkmal: m.id });
+      }
+      assess = { entry: ae, ...a, afb: rank, derived };
+    }
+    const rede = Math.max(0, ...day.filter(e => e.cat === 'rede').map(e => AFB_RANK[e.level] || 0));
+    afb = Math.max(rede, assess ? assess.afb : 0);
   }
-  return { graded: true, zero, unexcused, level, value, computed, levelEntry, effects, day };
+  return { graded: true, zero, unexcused, level, value, computed, levelEntry, effects, day, assess, afb };
 }
 
 // ---------- Note ----------
@@ -310,9 +371,13 @@ export function compute(g, sid, p) {
   } else {
     const beitrag = infos.filter(x => x.effects.some(y => y.eff.type === 'beitrag'));
     const bf = fq(beitrag.length, total);
-    steps.push({ type: 'grund', label: 'Grundwert: Beteiligung (Stunden mit Beitrag)', freq: bf, count: beitrag.length, total, value: Number(cfg.baseByFreq[bf || 'keine']) });
-    const q23 = infos.filter(x => x.day.some(e => e.cat === 'rede' && (e.level === 'II' || e.level === 'III')));
-    const q3 = infos.filter(x => x.day.some(e => e.cat === 'rede' && e.level === 'III'));
+    const merkmale = {};
+    for (const x of infos) for (const id of (x.assess && x.assess.entry.reasons) || []) merkmale[id] = (merkmale[id] || 0) + 1;
+    const assessed = infos.filter(x => x.assess).length;
+    steps.push({ type: 'grund', label: 'Grundwert: Beteiligung (Stunden mit Beitrag)', freq: bf, count: beitrag.length, total, value: Number(cfg.baseByFreq[bf || 'keine']), merkmale, assessed });
+    // Qualität: Niveau der Stunde = höheres aus Redebeiträgen und Einschätzung („häufig“ gilt auch für regelmäßig/durchgehend)
+    const q23 = infos.filter(x => x.afb >= 2);
+    const q3 = infos.filter(x => x.afb >= 3);
     const f23 = fq(q23.length, total), f3 = fq(q3.length, total);
     if (f23) {
       let value = 0, kind = 'ii';
@@ -370,7 +435,7 @@ export function hintsOf(g, p) {
     for (const e of g.entries) {
       if (e.sid !== st.id || !(e.sign < 0) || !inRange(e.date, p) || isOff(g, e.date)) continue;
       const c = catOf(cfg, e.cat);
-      if (c && !c.neutral && c.kind !== 'base') counts[e.cat] = (counts[e.cat] || 0) + 1;
+      if (c && !c.neutral && c.kind !== 'base' && c.kind !== 'assess') counts[e.cat] = (counts[e.cat] || 0) + 1;
     }
     for (const [cat, n] of Object.entries(counts)) {
       if (n >= th.haeufung) haeufung.push({ sid: st.id, cat, n, label: catOf(cfg, cat).label });

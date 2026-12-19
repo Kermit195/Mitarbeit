@@ -2,12 +2,12 @@
 // Bearbeitet wird ein Entwurf; erst „Speichern“ (mit Prüfung und Vorschau) übernimmt ihn.
 // Danach rechnen alle laufenden Zeiträume sofort neu; abgeschlossene behalten ihre gespeicherten Werte.
 
-import { h, today, fmtTimestamp, plural } from '../util.js';
+import { h, today, fmtTimestamp, plural, uid } from '../util.js';
 import { S, save, stufeOf, getClass, sortedStudents } from '../model.js';
 import { go, render } from '../nav.js';
 import { topbar, btn, confirmDialog, toast } from '../ui.js';
-import { WERTE_SETS, SUBJECT_NAMES, STUFE_LABELS, defaultWerteSet, defaultFreq, defaultKeys, GRADE_WORDS } from '../defaults.js';
-import { werteGroups, sharedGroups, getPath, setPath, validateGroups, diffGroups, examples, clone, severityOf, setId } from '../werte.js';
+import { WERTE_SETS, SUBJECT_NAMES, STUFE_LABELS, defaultWerteSet, defaultFreq, defaultKeys, GRADE_WORDS, ASSESS_LEVELS, defaultMerkmale } from '../defaults.js';
+import { werteGroups, sharedGroups, getPath, setPath, validateGroups, diffGroups, examples, clone, severityOf, setId, AFB_OPTIONS, afbLabel, linkKey, linkFromKey } from '../werte.js';
 import { compute, periodsOf, gradeFromPoints, freqOf } from '../grading.js';
 import { scaleView } from '../explain.js';
 import { presentScale } from './present.js';
@@ -143,10 +143,80 @@ function severityRows(tab, gr) {
   }));
 }
 
+// PB: Stufe der Einschätzung → Beitrag mit AFB-Niveau
+function afbRows(tab, gr) {
+  const d = draftOf(tab);
+  if (!d.assessAfb) d.assessAfb = {};
+  const curAll = current(tab).assessAfb || {};
+  return h('div.sev-list', gr.afb.map(l => {
+    const cur = curAll[l.id] || '', val = d.assessAfb[l.id] || '';
+    const s = h('select', { 'aria-label': `${l.label} zählt als`, onChange: e => { d.assessAfb[l.id] = e.target.value; render(); } },
+      AFB_OPTIONS.map(([v, t]) => h('option', { value: v }, t)));
+    s.value = val;
+    return h('div.sev-row' + (val !== cur ? '.changed' : ''), h('span', l.label), s, val !== cur ? h('small.was', `bisher ${afbLabel(cur)}`) : null);
+  }));
+}
+
+// PB: Merkmale bearbeiten (Text, Stufe, verknüpfte Kategorie, Feedback-Satz)
+function merkmaleEditor(tab, gr) {
+  const d = draftOf(tab);
+  if (!Array.isArray(d.merkmale)) d.merkmale = [];
+  const curList = Array.isArray(current(tab).merkmale) ? current(tab).merkmale : [];
+  const sel = (opts, val, label, onSet) => {
+    const s = h('select', { 'aria-label': label, onChange: e => { onSet(e.target.value); render(); } }, opts.map(([v, t]) => h('option', { value: v }, t)));
+    s.value = val;
+    return s;
+  };
+  const rows = ASSESS_LEVELS.map(l => {
+    const list = d.merkmale.filter(m => m.level === l.id);
+    return h('div.merkmal-level',
+      h('h4', `${l.label}`),
+      list.length ? null : h('p.muted.small', 'Kein Merkmal.'),
+      list.map(m => {
+        const o = curList.find(x => x.id === m.id);
+        const changed = !o || o.text !== m.text || o.level !== m.level || linkKey(o.link) !== linkKey(m.link) || (o.fb || '') !== (m.fb || '') || (o.tone || '') !== (m.tone || '');
+        const text = h('input', { type: 'text', value: m.text, 'aria-label': 'Merkmal', onChange: e => { m.text = e.target.value; render(); } });
+        const fb = h('input', { type: 'text', value: m.fb || '', placeholder: 'Feedback-Satz, z. B. „{freq} hast du …“', 'aria-label': 'Feedback-Satz', onChange: e => { m.fb = e.target.value; render(); } });
+        return h('div.merkmal-row' + (changed ? '.changed' : ''),
+          h('div.merkmal-main', text,
+            sel(ASSESS_LEVELS.map(x => [x.id, x.label]), m.level, 'Stufe', v => {
+              m.level = v;
+              m.tone = ['sg', 'gut', 'befr'].includes(v) ? 'gelungen' : 'arbeiten';
+            }),
+            sel(gr.linkOptions, linkKey(m.link), 'verknüpfte Kategorie', v => { m.link = linkFromKey(v); }),
+            h('button.btn.ghost.danger.small', {
+              type: 'button', 'aria-label': `Merkmal „${m.text}“ entfernen`,
+              onClick: () => { d.merkmale = d.merkmale.filter(x => x !== m); render(); },
+            }, '✕')),
+          h('div.merkmal-fb', fb,
+            sel([['gelungen', 'unter „Das ist gelungen“'], ['arbeiten', 'unter „Daran kannst du arbeiten“']], m.tone || 'gelungen', 'im Feedback unter', v => { m.tone = v; })),
+          !o ? h('small.was', 'neu') : null);
+      }),
+      h('div.btnrow.left', btn(`＋ Merkmal (${l.label})`, () => {
+        d.merkmale.push({ id: 'm' + uid(), level: l.id, text: 'Neues Merkmal', fb: '', link: null, tone: ['sg', 'gut', 'befr'].includes(l.id) ? 'gelungen' : 'arbeiten' });
+        render();
+      }, 'ghost small')));
+  });
+  const s = setInfo(tab);
+  const otherId = s.stufe === 'sek1' ? 'pb-sek2' : 'pb-sek1';
+  return [
+    h('p.small.muted', 'Diese Merkmale erscheinen in „Stunde einschätzen“. Die Stufe zählt mit ihrem Punktwert für den Durchschnitt. Verknüpfte Merkmale zählen zusätzlich als Eintrag der Kategorie in dieser Stunde. Im Feedback steht {freq} für das Häufigkeitswort (keine Zahlen).'),
+    rows,
+    h('div.btnrow.left', btn(`Merkmale von ${STUFE_LABELS[s.stufe === 'sek1' ? 'sek2' : 'sek1']} übernehmen`, () => {
+      const src = S.data.settings.werte[otherId];
+      d.merkmale = clone(Array.isArray(src && src.merkmale) ? src.merkmale : defaultMerkmale());
+      toast('Übernommen – noch nicht gespeichert.');
+      render();
+    }, 'ghost')),
+  ];
+}
+
 function groupCard(tab, gr) {
   const body = [];
   if (gr.fields) body.push(h('div.wgrid', gr.fields.map(f => stepper(tab, f))));
   if (gr.select) body.push(selectField(tab, gr));
+  if (gr.afb) body.push(h('p.small.muted', 'Welche Stufe als Stunde mit Beitrag zählt und auf welchem Niveau. Gibt es in der Stunde auch Redebeiträge, gilt das höhere Niveau.'), afbRows(tab, gr));
+  if (gr.merkmale) body.push(merkmaleEditor(tab, gr));
   if (gr.severity) body.push(h('p.small.muted', 'Jede Kategorie zählt einzeln nach ihrer Häufigkeit mit den Abzügen „leicht“ oder „schwer“.'), severityRows(tab, gr));
   if (gr.orderText) body.push(h('p.small.muted', `Reihenfolge: ${gr.orderText}.`));
   return h('section.card.werte-group', h('h3', gr.title), body);
@@ -168,8 +238,7 @@ async function saveTab(tab) {
       impact.students ? `; bei ${impact.changed} ändert sich der aktuelle Vorschlag.` : '.'),
     h('h4', `Geänderte Werte (${label})`),
     h('ul', changes.map(c => h('li', `${c.label}: ${fmt(c.from)} → ${fmt(c.to)}`))),
-    h('h4', 'Beispielrechnung'),
-    h('ul', exampleList(tab, draft).filter(x => x.old !== x.now).concat([]).slice(0, 4).map(x => h('li', `${x.text} → ${x.now} (bisher ${x.old})`))),
+    ...(ex => (ex.length ? [h('h4', 'Beispielrechnung'), h('ul', ex.map(x => h('li', `${x.text} → ${x.now} (bisher ${x.old})`)))] : []))(exampleList(tab, draft).filter(x => x.old !== x.now).slice(0, 4)),
     h('p.muted.small', 'Laufende Zeiträume werden sofort neu berechnet. Abgeschlossene Zeiträume und bestätigte Noten bleiben unverändert.'));
   if (!await confirmDialog(body, { ok: warn.length ? 'Trotzdem speichern' : 'Speichern', title: `Bewertungswerte ${label} speichern` })) return false;
   const st = S.data.settings;

@@ -7,6 +7,7 @@ import { openSheet, toast, btn, segmented, confirmDialog } from '../ui.js';
 import {
   currentPeriod, periodAt, compute, dayStatus, entryLabel, countMinus, redeStats, hintsOf, exemptionInfo, EFFECT_LABEL,
   catOf, valueFromReasons, reasonsOf, reasonText, fmtValue, isLockedDate, lessonInfo, LOCKED_TEXT,
+  itemsOf, valueFromItems, merkmalById, AFB_RANK, AFB_NAME, keyInfo,
 } from '../grading.js';
 import { pushUndo, undo } from '../undo.js';
 import { sel, fmtGrade } from './common.js';
@@ -74,12 +75,13 @@ export function openRateSheet(g, sids, date = today()) {
     const old = sids.map(sid => g.entries.find(e => e.sid === sid && e.date === date && e.cat === catId)).filter(Boolean);
     if (!old.length) return true;
     const names = old.map(e => `${findStudent(g, e.sid)?.vorname}: ${entryLabel(cfg, e)}`).join(', ');
-    return confirmDialog(`Für diese Stunde ist schon eine Einsatzstufe eingetragen (${names}). Ersetzen?`, { ok: 'Ersetzen' });
+    const what = catOf(cfg, catId)?.kind === 'assess' ? 'eine Einschätzung' : 'eine Einsatzstufe';
+    return confirmDialog(`Für diese Stunde ist schon ${what} eingetragen (${names}). Ersetzen?`, { ok: 'Ersetzen' });
   };
 
   const commit = async o => {
     const c = catOf(cfg, o.cat);
-    if (c && c.kind === 'base' && !await confirmReplace(o.cat)) return;
+    if (c && (c.kind === 'base' || c.kind === 'assess') && !await confirmReplace(o.cat)) return;
     const label = entryLabel(cfg, o);
     pushUndo(g, `${who}: ${label}`);
     const { skipped } = addEntries(g, sids, { ...o, date: isToday ? undefined : date, note: (o.note !== undefined ? o.note : note).trim() });
@@ -132,7 +134,7 @@ export function openRateSheet(g, sids, date = today()) {
     } }, r.text);
     return b;
   });
-  const levelSign = (c, pts) => Math.sign(Number(pts) - Number(c.levels.find(l => l.id === cfg.defaultLevel).pts));
+  const levelSign = (c, pts) => Math.sign(Number(pts) - Number(c.levels.find(l => l.id === (c.kind === 'assess' ? 'befr' : cfg.defaultLevel)).pts));
 
   // Bisheriger Weg: erst die Stufe, dann die Begründung (Bausteine dieser Stufe zuerst, weitere aufklappbar)
   const reasonStep = (c, level) => {
@@ -155,17 +157,30 @@ export function openRateSheet(g, sids, date = today()) {
     ]);
   };
 
-  // Neuer Weg: „Stunde einschätzen“ – aus den Begründungen wird die Stufe berechnet
+  // „Stunde einschätzen“ – aus den Begründungen (Sport) bzw. Merkmalen (PB) wird die Stufe berechnet
   const assessStep = c => {
+    const pb = c.kind === 'assess';
+    const W = pb ? { one: 'Merkmal', many: 'Merkmalen', items: 'Merkmale', value: 'Wert', hint: 'berechnet aus Merkmalen' }
+      : { one: 'Baustein', many: 'Bausteinen', items: 'Bausteine', value: 'Einsatzwert', hint: 'berechnet aus Begründungen' };
     const chosen = new Set();
     let override = null;
     const free = h('textarea', { rows: 2, placeholder: 'Freitext (optional)' });
     free.value = note;
     const result = h('div.assess-result');
-    const all = reasonsOf(cfg);
+    const all = itemsOf(cfg, c);
+
+    // PB: was die Einschätzung im Modell bewirkt (Beitrag/AFB, verknüpfte Einträge)
+    const pbEffect = lvId => {
+      if (!pb) return null;
+      const afb = AFB_RANK[(cfg.assessAfb || {})[lvId]] || 0;
+      const links = [...new Set([...chosen].map(id => merkmalById(cfg, id)).filter(m => m && m.link && m.link.cat)
+        .map(m => `${catOf(cfg, m.link.cat)?.label || m.link.cat} ${m.link.sign > 0 ? '+' : '−'}`))];
+      return h('p.small', afb ? `Zählt als Stunde mit Beitrag, ${AFB_NAME[afb]}.` : 'Zählt nicht als Stunde mit Beitrag.',
+        links.length ? ` Dazu in dieser Stunde: ${links.join(', ')}.` : '');
+    };
 
     const update = () => {
-      const r = valueFromReasons(cfg, [...chosen]);
+      const r = valueFromItems(cfg, c, [...chosen]);
       const shown = override || (r && r.level.id);
       const lv = c.levels.find(l => l.id === shown);
       const levelSeg = segmented(c.levels.map(l => [l.id, l.label]), shown, v => {
@@ -174,18 +189,19 @@ export function openRateSheet(g, sids, date = today()) {
       }, 'levels');
       result.replaceChildren();
       append(result, [
-        r ? h('p', 'Einsatzwert ', h('strong', fmtValue(r.value)), ` (Durchschnitt aus ${chosen.size} ${chosen.size === 1 ? 'Baustein' : 'Bausteinen'})`)
-          : h('p.muted', 'Bausteine antippen – die Stufe wird daraus berechnet.'),
+        r ? h('p', `${W.value} `, h('strong', fmtValue(r.value)), ` (Durchschnitt aus ${chosen.size} ${chosen.size === 1 ? W.one : W.many})`)
+          : h('p.muted', `${W.items} antippen – die Stufe wird daraus berechnet.`),
         lv ? h('p', 'Stufe: ', h('strong', lv.label), override
           ? h('span.tag.warn', 'von Hand geändert – es zählt der Punktwert der Stufe')
-          : h('span.tag.ok', 'berechnet aus Begründungen')) : null,
+          : h('span.tag.ok', W.hint)) : null,
+        lv ? pbEffect(lv.id) : null,
         h('div.field', h('span.small', 'Stufe vor dem Speichern ändern:'), levelSeg),
       ]);
     };
 
     const doSave = () => {
-      const r = valueFromReasons(cfg, [...chosen]);
-      if (!r && !override) { toast('Bitte mindestens einen Baustein oder eine Stufe wählen.'); return; }
+      const r = valueFromItems(cfg, c, [...chosen]);
+      if (!r && !override) { toast(`Bitte mindestens ein ${W.one === 'Merkmal' ? 'Merkmal' : 'Baustein'} oder eine Stufe wählen.`); return; }
       if (override) {
         const lv = c.levels.find(l => l.id === override);
         commit({ cat: c.id, sign: levelSign(c, lv.pts), level: lv.id, reasons: [...chosen], note: free.value });
@@ -196,7 +212,8 @@ export function openRateSheet(g, sids, date = today()) {
 
     sheet.setBody([
       stepHead('Stunde einschätzen'),
-      h('p.muted.small', 'Alle zutreffenden Bausteine antippen. Für die Note zählt der genaue Durchschnitt ihrer Punktwerte.'),
+      h('p.muted.small', pb ? 'Alle zutreffenden Merkmale antippen (mehrere möglich). Die Stufe ergibt sich aus dem Durchschnitt ihrer Punktwerte und zählt im PB-Modell als Beitrag mit AFB-Niveau; verknüpfte Merkmale zählen zusätzlich als Eintrag dieser Stunde.'
+        : 'Alle zutreffenden Bausteine antippen. Für die Note zählt der genaue Durchschnitt ihrer Punktwerte.'),
       c.levels.map(l => {
         const list = all.filter(r => r.level === l.id);
         return list.length ? h('div.reason-chips.level-group', h('p.small', `${l.label} (${l.pts})`), reasonChips(list, chosen, update)) : null;
@@ -254,8 +271,8 @@ export function openRateSheet(g, sids, date = today()) {
   };
 
   const assessRow = c => h('div.catrow',
-    h('div.catlabel', h('span', 'Stunde einschätzen'), h('small', 'Begründungen antippen – die Einsatzstufe wird daraus berechnet')),
-    h('div.rbtns', h('button.rb.neutral.assess', { type: 'button', onClick: () => assessStep(c) }, 'Begründungen ›')));
+    h('div.catlabel', h('span', 'Stunde einschätzen'), h('small', c.kind === 'assess' ? 'Merkmale antippen – die Stufe wird daraus berechnet' : 'Begründungen antippen – die Einsatzstufe wird daraus berechnet')),
+    h('div.rbtns', h('button.rb.neutral.assess', { type: 'button', onClick: () => assessStep(c) }, c.kind === 'assess' ? 'Merkmale ›' : 'Begründungen ›')));
 
   const singleInfo = () => {
     const st = single;
@@ -273,7 +290,7 @@ export function openRateSheet(g, sids, date = today()) {
       }
       for (const x of hintsOf(g, p).haeufung.filter(x => x.sid === st.id)) items.push(h('span.tag.warn', `${x.n}× ${x.label}`));
     }
-    const stufe = g.entries.filter(e => e.sid === st.id && e.date === date && catOf(cfg, e.cat)?.kind === 'base').pop();
+    const stufe = g.entries.filter(e => e.sid === st.id && e.date === date && ['base', 'assess'].includes(catOf(cfg, e.cat)?.kind)).pop();
     if (stufe) items.push(h('span.tag', `${isToday ? 'Heute' : 'In dieser Stunde'}: ${entryLabel(cfg, stufe)}`));
     const actions = [];
     if (ds.absent) {
@@ -309,15 +326,15 @@ export function openRateSheet(g, sids, date = today()) {
     const parts = [noteInput()];
     if (single) parts.push(singleInfo());
     else parts.push(h('p.muted.small', sids.map(id => studentLabel(findStudent(g, id))).join(', ')));
-    const stufe = cfg.cats.find(c => c.kind === 'base' && !c.hidden);
+    const stufe = cfg.cats.find(c => (c.kind === 'base' || c.kind === 'assess') && !c.hidden);
     for (const sec of cfg.sections) {
-      const cats = cfg.cats.filter(c => c.section === sec.id && !c.hidden && visible(c));
+      const cats = cfg.cats.filter(c => c.section === sec.id && !c.hidden && c.kind !== 'assess' && visible(c));
       if (cats.length) {
         parts.push(h('h3.sec-title', sec.label));
         parts.push(h('div.catlist', cats.map(catRow)));
       }
-      // Direkt unter „Anwesenheit“: „Stunde einschätzen“ (Sport)
-      if (sec.id === 'anwesenheit' && stufe && reasonsOf(cfg).length) {
+      // Direkt unter „Anwesenheit“ (PB: unter „Nicht anwesend“): „Stunde einschätzen“
+      if (sec.id === 'anwesenheit' && stufe && itemsOf(cfg, stufe).length) {
         parts.push(h('h3.sec-title', 'Stunde einschätzen'));
         parts.push(h('div.catlist', assessRow(stufe)));
       }

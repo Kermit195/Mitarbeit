@@ -139,6 +139,14 @@ export function feedbackParts(g, sid, p, { grade, reason, proposal } = {}) {
     const ex = res.steps.find(s => s.type === 'extra');
     if (ex) good.push(fill(cfg.extraFb.gelungen, { freq: word(ex.freq) }));
     if (res.steps.some(s => s.type === 'written')) good.push(fill(cfg.written.fbPlus, {}));
+    // Merkmale aus „Stunde einschätzen“ als Belege, mit Häufigkeitswort statt Zahl
+    const merk = Array.isArray(cfg.merkmale) ? cfg.merkmale : [];
+    for (const m of merk) {
+      const n = (grund.merkmale || {})[m.id];
+      if (!n || !m.fb) continue;
+      const up = m.tone ? m.tone === 'gelungen' : ['sg', 'gut', 'befr'].includes(m.level);
+      (up ? good : work).push(fill(m.fb, { freq: word(freqOf(n, res.total, cfg.freq)) }));
+    }
   }
   for (const s of res.steps.filter(x => x.type === 'abzug')) {
     work.push(fill(keyInfo(cfg, s.key).fb, { freq: word(s.freq) }));

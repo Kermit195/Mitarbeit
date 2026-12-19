@@ -2,11 +2,14 @@
 // Reine Funktionen ohne Zugriff auf den App-Zustand – die Berechnung bekommt eine „wirksame“ Konfiguration,
 // in der Texte und Kategorien aus den Fach-Einstellungen und alle Zahlen aus dem passenden Wertesatz stammen.
 
-import { FREQ, FREQ_LABELS, GRADE_WORDS, defaultDeductions, defaultWerteSet, sportWerte, pbWerte } from './defaults.js';
+import { FREQ, FREQ_LABELS, GRADE_WORDS, defaultDeductions, defaultWerteSet, sportWerte, pbWerte, defaultMerkmale, defaultAssessAfb, ASSESS_LEVELS } from './defaults.js';
 
 export const setId = (fach, stufe) => `${fach}-${stufe === 'sek2' ? 'sek2' : 'sek1'}`;
 export const clone = x => JSON.parse(JSON.stringify(x));
 
+const DEFAULT_ASSESS_PTS = { sg: 14, gut: 11, befr: 8, ausr: 5, mang: 2, ung: 0 };
+export const AFB_OPTIONS = [['III', 'Beitrag AFB III'], ['II', 'Beitrag AFB II'], ['I', 'Beitrag AFB I'], ['', 'kein Beitrag']];
+const AFB_RANK = { '': 0, I: 1, II: 2, III: 3 };
 const num = (v, def) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : Number(def));
 const isSev = v => v === 'leicht' || v === 'schwer';
 
@@ -33,6 +36,7 @@ export function applyWerte(cfg, fach, V, shared) {
   const out = { ...cfg, werte: V, deductions: V.deductions || defaultDeductions(), freq: shared.freq, keys: shared.keys };
   out.cats = (cfg.cats || []).map(c => {
     if (c.kind === 'base' && c.levels) return { ...c, levels: c.levels.map(l => ({ ...l, pts: num(V.levels && V.levels[l.id], l.pts) })) };
+    if (c.kind === 'assess' && c.levels) return { ...c, levels: c.levels.map(l => ({ ...l, pts: num(V.assessPts && V.assessPts[l.id], DEFAULT_ASSESS_PTS[l.id]) })) };
     if (c.levels && c.levels.some(l => isSev(l.effect))) {
       return { ...c, levels: c.levels.map(l => (isSev(l.effect) ? { ...l, effect: sev(`${c.id}:${l.id}`, l.effect) } : l)) };
     }
@@ -49,6 +53,8 @@ export function applyWerte(cfg, fach, V, shared) {
     out.baseByFreq = { ...cfg.baseByFreq, ...(V.baseByFreq || {}) };
     out.quality = { ...cfg.quality, ...(V.quality || {}) };
     out.extraBonus = { ...cfg.extraBonus, ...(V.extraBonus || {}) };
+    out.assessAfb = { ...defaultAssessAfb(), ...(V.assessAfb || {}) };
+    out.merkmale = Array.isArray(V.merkmale) ? V.merkmale : defaultMerkmale();
     if (cfg.written) {
       out.written = {
         ...cfg.written,
@@ -113,6 +119,10 @@ export function werteGroups(fach, cfg) {
     groups.push({ id: 'extraBonus', title: 'Weitere Zuschläge (Respekt und Fairness + / Kommunikation und Zusammenarbeit +)', order: 'asc', orderText: 'durchgehend ≥ regelmäßig ≥ häufig ≥ mehrfach ≥ vereinzelt',
       fields: FREQ_KEYS.map(k => ({ path: ['extraBonus', k], label: FREQ_LABELS[k], min: 0, max: 15 })) });
     groups.push({ id: 'writtenPlus', title: 'Zuschlag schriftliche Aufgaben (überwiegend „+“)', fields: [{ path: ['writtenPlus'], label: 'Zuschlag', min: 0, max: 15 }] });
+    groups.push({ id: 'assessPts', title: 'Stunde einschätzen: Punktwerte der Stufen (Durchschnitt der Merkmale)', order: 'desc', orderText: 'von „sehr gut“ nach „ungenügend“ absteigend',
+      fields: ASSESS_LEVELS.map(l => ({ path: ['assessPts', l.id], label: l.label, min: 0, max: 15 })) });
+    groups.push({ id: 'assessAfb', title: 'Stunde einschätzen: Stufe zählt als', afb: ASSESS_LEVELS });
+    groups.push({ id: 'merkmale', title: 'Stunde einschätzen: Merkmale', merkmale: true, linkOptions: linkOptions(cfg) });
   }
   for (const sev of ['leicht', 'schwer']) {
     groups.push({ id: `ded-${sev}`, title: `Abzüge ${sev} je Häufigkeit`, order: 'descNeg', orderText: 'je häufiger, desto größer der Abzug (vereinzelt ≥ mehrfach ≥ … ≥ durchgehend)',
@@ -147,10 +157,34 @@ export function setPath(obj, path, value) {
   x[path[path.length - 1]] = value;
 }
 
+// Verknüpfbare Kategorien (PB): [Wert, Bezeichnung]; Wert z. B. 'stoerung|-1' oder 'kommunikation|1'
+export function linkOptions(cfg) {
+  const out = [['', '– keine –']];
+  for (const c of cfg.cats || []) {
+    if (c.neutral || c.kind || c.levels) continue;
+    if (c.plus) out.push([`${c.id}|1`, `${c.label} +`]);
+    if (c.minus) out.push([`${c.id}|-1`, `${c.label}${c.plus ? ' −' : ''} (Abzug)`]);
+  }
+  return out;
+}
+export const linkKey = l => (l && l.cat ? `${l.cat}|${l.sign > 0 ? 1 : -1}` : '');
+export const linkFromKey = k => { if (!k) return null; const [cat, s] = k.split('|'); return { cat, sign: Number(s) > 0 ? 1 : -1 }; };
+const linkLabel = (gr, l) => (gr.linkOptions.find(o => o[0] === linkKey(l)) || ['', linkKey(l) || '– keine –'])[1];
+const levelLabel = id => (ASSESS_LEVELS.find(l => l.id === id) || { label: id }).label;
+export const afbLabel = v => (AFB_OPTIONS.find(o => o[0] === (v || '')) || ['', v])[1];
+
 // Prüfung: Reihen müssen geordnet sein. Ergebnis: Liste von Warnungen (leer = in Ordnung)
 export function validateGroups(groups, obj) {
   const warn = [];
   for (const gr of groups) {
+    if (gr.afb) {
+      const ranks = gr.afb.map(l => AFB_RANK[(obj.assessAfb || {})[l.id] || ''] || 0);
+      if (ranks.some((r, i) => i && r > ranks[i - 1])) warn.push(`${gr.title}: Eine schlechtere Stufe zählt höher als eine bessere.`);
+    }
+    if (gr.merkmale) {
+      const list = Array.isArray(obj.merkmale) ? obj.merkmale : [];
+      if (list.some(m => !String(m.text || '').trim())) warn.push(`${gr.title}: Ein Merkmal hat keinen Text.`);
+    }
     if (!gr.fields) continue;
     for (const f of gr.fields) {
       const v = Number(getPath(obj, f.path));
@@ -184,6 +218,25 @@ export function diffGroups(groups, oldObj, newObj) {
       const name = id => (gr.select.options.find(o => o[0] === id) || [id, id])[1];
       if (a !== b) out.push({ label: gr.title.replace(/ \(.*\)$/, ''), from: name(a), to: name(b) });
     }
+    if (gr.afb) {
+      for (const l of gr.afb) {
+        const a = (oldObj.assessAfb || {})[l.id] || '', b = (newObj.assessAfb || {})[l.id] || '';
+        if (a !== b) out.push({ label: `Einschätzung „${l.label}“ zählt als`, from: afbLabel(a), to: afbLabel(b) });
+      }
+    }
+    if (gr.merkmale) {
+      const A = Array.isArray(oldObj.merkmale) ? oldObj.merkmale : [], B = Array.isArray(newObj.merkmale) ? newObj.merkmale : [];
+      for (const m of B) {
+        const o = A.find(x => x.id === m.id);
+        if (!o) { out.push({ label: 'Merkmal neu', from: '–', to: `${m.text} (${levelLabel(m.level)})` }); continue; }
+        if (o.text !== m.text) out.push({ label: 'Merkmal Text', from: o.text, to: m.text });
+        if (o.level !== m.level) out.push({ label: `Merkmal „${m.text}“: Stufe`, from: levelLabel(o.level), to: levelLabel(m.level) });
+        if (linkKey(o.link) !== linkKey(m.link)) out.push({ label: `Merkmal „${m.text}“: verknüpft`, from: linkLabel(gr, o.link), to: linkLabel(gr, m.link) });
+        if ((o.fb || '') !== (m.fb || '')) out.push({ label: `Merkmal „${m.text}“: Feedback-Satz`, from: o.fb || '–', to: m.fb || '–' });
+        if ((o.tone || '') !== (m.tone || '')) out.push({ label: `Merkmal „${m.text}“: im Feedback unter`, from: o.tone || '–', to: m.tone || '–' });
+      }
+      for (const o of A) if (!B.some(m => m.id === o.id)) out.push({ label: 'Merkmal entfernt', from: o.text, to: '–' });
+    }
     if (gr.severity) {
       for (const k of gr.severity) {
         const a = severityOf(oldObj, k.key, k.def), b = severityOf(newObj, k.key, k.def);
@@ -216,5 +269,11 @@ export function examples(fach, cfg, V) {
     { text: 'In jeder Stunde ein Beitrag, keine Abzüge', value: round(num(b.durchgehend, 0)) },
     { text: 'In jeder Stunde ein Beitrag, dazu mehrfach AFB II', value: round(num(b.durchgehend, 0) + num(q.mehrfach, 0)) },
     { text: 'Dazu mehrfach leichte Abzüge (z. B. Störungen)', value: round(num(b.durchgehend, 0) + num(q.mehrfach, 0) + num(d.leicht.mehrfach, 0)) },
+    ...['gut', 'befr'].map(lv => {
+      const afb = { ...defaultAssessAfb(), ...(V.assessAfb || {}) }[lv];
+      const base = num(afb ? b.durchgehend : b.keine, 0);
+      const qual = afb === 'III' ? num(q.haeufigIII, 0) : afb === 'II' ? num(q.haeufigII, 0) : 0;
+      return { text: `Jede Stunde Einschätzung „${lv === 'gut' ? 'gut' : 'befriedigend'}“, sonst nichts`, value: round(base + qual) };
+    }),
   ];
 }

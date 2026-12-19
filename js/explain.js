@@ -58,8 +58,20 @@ export function scaleView(fach, stufe) {
       h('p', 'Grundwert aus der Häufigkeit der Stunden mit mindestens einem Redebeitrag („Hausaufgaben vorgetragen“ zählt als Beitrag):'),
       h('p', `keine ${cfg.baseByFreq.keine} · vereinzelt ${cfg.baseByFreq.vereinzelt} · mehrfach ${cfg.baseByFreq.mehrfach} · häufig ${cfg.baseByFreq.haeufig} · regelmäßig ${cfg.baseByFreq.regelmaessig} · durchgehend ${cfg.baseByFreq.durchgehend}`),
     ];
+    const ac = catOf(cfg, 'einschaetzung');
+    if (ac) {
+      const afb = { III: 'Beitrag AFB III', II: 'Beitrag AFB II', I: 'Beitrag AFB I' };
+      const merk = Array.isArray(cfg.merkmale) ? cfg.merkmale : [];
+      grund.push(
+        h('h3', 'Stunde einschätzen'),
+        h('p', 'Die Stufe einer Stunde ist der Durchschnitt der Punktwerte der gewählten Merkmale (nächstliegende Stufe, bei Gleichstand die schlechtere). Sie zählt im Modell so:'),
+        h('table.scale-table', h('tbody', ac.levels.map(l => h('tr', h('td', l.label), h('td', String(l.pts)), h('td', afb[(cfg.assessAfb || {})[l.id]] || 'kein Beitrag'))))),
+        h('p', 'Gibt es in derselben Stunde auch Redebeiträge, zählt die Stunde einmal als Stunde mit Beitrag, mit dem höheren Niveau. Verknüpfte Merkmale zählen als Eintrag ihrer Kategorie; jede Kategorie zählt pro Stunde höchstens einmal.'),
+        h('table.scale-table', h('tbody', merk.map(m => h('tr', h('td', m.text), h('td', (ac.levels.find(l => l.id === m.level) || {}).label || ''),
+          h('td', m.link && m.link.cat ? `${(catOf(cfg, m.link.cat) || {}).label || m.link.cat} ${m.link.sign > 0 ? '+' : '(Abzug)'}` : ''))))));
+    }
     zuschlaege = [
-      h('p', `Qualität (Stunden mit Beitrag in AFB II oder III): mehrfach +${cfg.quality.mehrfach} · häufig +${cfg.quality.haeufigII} · häufig AFB III +${cfg.quality.haeufigIII} (statt +${cfg.quality.haeufigII})`),
+      h('p', `Qualität (Niveau der Stunde aus Redebeiträgen oder Einschätzung): mehrfach AFB II/III +${cfg.quality.mehrfach} · häufig oder öfter AFB II/III +${cfg.quality.haeufigII} · häufig oder öfter AFB III +${cfg.quality.haeufigIII} (statt +${cfg.quality.haeufigII})`),
       h('p', `Respekt und Fairness + / Kommunikation und Zusammenarbeit +: ${FREQ.filter(k => Number(cfg.extraBonus[k])).map(k => `${FREQ_LABELS[k]} ${signed(Number(cfg.extraBonus[k]))}`).join(' · ')}`),
       h('p', `Schriftliche Aufgaben überwiegend „+“: +${cfg.written.plusBonus}`),
     ];

@@ -5,13 +5,13 @@ import {
   deriveKey, deriveBits, importAesKey, generateDeviceKey, encryptBytes, decryptBytes,
   encryptJSON, decryptJSON, randomBytes, toB64, fromB64, ITERATIONS,
 } from './crypto.js';
-import { defaultSettings, DEFAULT_CLASSES, SUBJECT_ORDER, sportConfig, pbConfig, defaultKeys, defaultOfficial, defaultReasons, defaultDeductions, defaultFreq, detectStufe, WERTE_SETS } from './defaults.js';
+import { defaultSettings, DEFAULT_CLASSES, SUBJECT_ORDER, sportConfig, pbConfig, defaultKeys, defaultOfficial, defaultReasons, defaultDeductions, defaultFreq, detectStufe, WERTE_SETS, assessCat, defaultAssessAfb, defaultMerkmale } from './defaults.js';
 import { uid, today, addDays, daysBetween, currentLesson } from './util.js';
 import { applyWerte, setId, werteFromConfig, clone } from './werte.js';
 
 // Bei Änderungen am Datenformat: SCHEMA_VERSION erhöhen und unten eine Migration ergänzen.
 // Vor jeder Migration bleibt der alte verschlüsselte Stand als „pre_migration_s<n>“ erhalten.
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 const MIGRATIONS = {
   2: migrateTo2,
@@ -19,6 +19,7 @@ const MIGRATIONS = {
   4: migrateTo4,
   5: migrateTo5,
   6: migrateTo6,
+  7: migrateTo7,
 };
 
 // S.meta: Schlüsselinformationen (v2) oder – vor dem Update – die alten Passwort-Metadaten
@@ -400,6 +401,23 @@ function migrateTo5(d) {
   for (const g of d.groups) if (!Array.isArray(g.lessonsOff)) g.lessonsOff = [];
 }
 
+// Version 6 → 7: „Stunde einschätzen“ für PB – Kategorie „Einschätzung“, Merkmale und Stufenwerte in beiden PB-Wertesätzen
+function migrateTo7(d) {
+  const st = d.settings;
+  const pb = st.subjects && st.subjects.pb;
+  if (pb && Array.isArray(pb.cats) && !pb.cats.some(c => c.id === 'einschaetzung')) {
+    const i = pb.cats.findIndex(c => c.id === 'abwesend');
+    pb.cats.splice(i < 0 ? 0 : i + 1, 0, assessCat());
+  }
+  for (const id of ['pb-sek1', 'pb-sek2']) {
+    const V = st.werte && st.werte[id];
+    if (!V) continue;
+    if (!V.assessPts) V.assessPts = { sg: 14, gut: 11, befr: 8, ausr: 5, mang: 2, ung: 0 };
+    if (!V.assessAfb) V.assessAfb = defaultAssessAfb();
+    if (!Array.isArray(V.merkmale)) V.merkmale = defaultMerkmale();
+  }
+}
+
 // Version 5 → 6: vier getrennte Wertesätze (Sport/PB × Sek I/II), Stufe je Lerngruppe, Werte-Kopie abgeschlossener Zeiträume
 function migrateTo6(d) {
   const st = d.settings;
@@ -656,8 +674,8 @@ export function deleteLesson(g, date) {
 // +1 = positiv, −1 = Abzug, 0 = wertungsfrei bzw. Standard
 export function entrySign(cfg, cat, level, fallback = 0) {
   if (!cat) return fallback || 0;
-  if (cat.kind === 'base' && level) {
-    const def = cat.levels.find(l => l.id === cfg.defaultLevel);
+  if ((cat.kind === 'base' || cat.kind === 'assess') && level) {
+    const def = cat.levels.find(l => l.id === (cat.kind === 'assess' ? 'befr' : cfg.defaultLevel));
     return Math.sign(Number(level.pts) - Number(def ? def.pts : 8));
   }
   if (cat.kind === 'zero') return -1;
@@ -691,8 +709,8 @@ export function addEntries(g, sids, o) {
       if (isAbsent(g, sid, date)) { skipped.push(sid); continue; }
       g.entries = g.entries.filter(e => !(e.sid === sid && e.cat === o.cat && e.date === date));
     }
-    // Pro Tag nur eine Einsatzstufe und ein „passive Aufgabe“
-    if (cat && (cat.kind === 'base' || cat.kind === 'passive')) {
+    // Pro Tag nur eine Einsatzstufe bzw. PB-Einschätzung und ein „passive Aufgabe“
+    if (cat && (cat.kind === 'base' || cat.kind === 'assess' || cat.kind === 'passive')) {
       g.entries = g.entries.filter(e => !(e.sid === sid && e.cat === o.cat && e.date === date));
     }
     const e = { id: uid(), sid, cat: o.cat, sign, date, stunde: o.date ? 0 : stunde, ts };

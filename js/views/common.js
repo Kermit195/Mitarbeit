@@ -8,6 +8,7 @@ import { FREQ_LABELS, GRADE_WORDS } from '../defaults.js';
 import {
   hintsOf, exemptionsMissingAttest, compute, lessonInfo, lessonsIn, entryLabel, weakSek2, attendance, catOf, keyInfo,
   fmtSigned, gradeFromPoints, EFFECT_LABEL, isLockedDate, LOCKED_TEXT, lessonsOffIn, reasonsOf, reasonText, fmtValue,
+  itemText, merkmaleOf, AFB_NAME,
 } from '../grading.js';
 import { pushUndo } from '../undo.js';
 
@@ -192,12 +193,19 @@ export function lessonTable(g, sid, p) {
   const rows = dates.map(d => {
     const x = lessonInfo(g, sid, d, cfg);
     const day = g.entries.filter(e => e.sid === sid && e.date === d && e.cat !== 'abwesend' && e.cat !== 'befreit');
-    const stufe = sport ? [...day].reverse().find(e => catOf(cfg, e.cat)?.kind === 'base') : null;
-    // Begründungen der Einsatzstufe: Bausteine und Freitext
+    const stufe = sport ? [...day].reverse().find(e => catOf(cfg, e.cat)?.kind === 'base') : (x.assess ? x.assess.entry : null);
+    // Begründungen der Einsatzstufe (Bausteine) bzw. der PB-Einschätzung (Merkmale) und Freitext
     const begr = [];
     if (stufe) {
-      if (stufe.reasons && stufe.reasons.length) begr.push(h('div', stufe.reasons.map(id => reasonText(cfg, id)).join(' · ')));
+      const sc = catOf(cfg, stufe.cat);
+      if (stufe.reasons && stufe.reasons.length) begr.push(h('div', stufe.reasons.map(id => itemText(cfg, sc, id)).join(' · ')));
       if (stufe.note) begr.push(h('div.muted', `„${stufe.note}“`));
+    }
+    // PB: daraus abgeleitete Einträge (Beitrag/AFB und verknüpfte Kategorien)
+    const derived = [];
+    if (!sport && x.assess) {
+      if (x.assess.afb) derived.push(`Beitrag ${AFB_NAME[x.assess.afb]}`);
+      for (const d of x.assess.derived) derived.push(keyInfo(cfg, d.key).label + (d.type === 'plus' ? ' +' : ` (Abzug ${d.type})`));
     }
     const items = day.filter(e => e !== stufe).map(e => {
       if (e.cat === 'notiz') return `Notiz: ${e.note || ''}`;
@@ -220,13 +228,19 @@ export function lessonTable(g, sid, p) {
       status = x.zero ? h('span.muted', 'gewertet, nicht im Einsatz-Ø')
         : h('span', `${lv ? lv.label : x.level}${x.levelEntry ? '' : ' (Standard)'}`,
           x.computed ? h('div.small.muted', `Wert ${fmtValue(x.value)} · berechnet aus Begründungen`) : null);
-    } else status = h('span', 'gewertet');
+    } else if (x.assess) {
+      const lv = catOf(cfg, 'einschaetzung').levels.find(l => l.id === x.assess.level);
+      status = h('span', `Einschätzung ${lv ? lv.label : x.assess.level}`,
+        x.assess.computed ? h('div.small.muted', `Wert ${fmtValue(x.assess.value)} · berechnet aus Merkmalen`) : null,
+        x.afb && x.afb !== x.assess.afb ? h('div.small.muted', `Niveau der Stunde mit Redebeitrag: ${AFB_NAME[x.afb]}`) : null);
+    } else status = h('span', 'gewertet', x.afb ? h('div.small.muted', `Niveau der Stunde: ${AFB_NAME[x.afb]}`) : null);
     return h('tr' + (off.has(d) ? '.off' : ''), h('td', `${weekday(d)} ${fmtShort(d)}`), h('td', status),
-      sport ? h('td.small', begr) : null, h('td.small', items.join(' · ')));
+      h('td.small', begr), sport ? null : h('td.small', derived.join(' · ')), h('td.small', items.join(' · ')));
   });
   if (!rows.length) return h('p.muted', 'Im Zeitraum wurde noch keine Stunde gezählt.');
   return h('div.table-wrap', h('table.lesson-table',
-    h('thead', h('tr', h('th', 'Stunde'), h('th', sport ? 'Einsatzstufe' : 'Status'), sport ? h('th', 'Begründung') : null, h('th', sport ? 'Weitere Einträge' : 'Einträge'))),
+    h('thead', h('tr', h('th', 'Stunde'), h('th', sport ? 'Einsatzstufe' : 'Einschätzung / Status'), h('th', sport ? 'Begründung' : 'Merkmale'),
+      sport ? null : h('th', 'Daraus abgeleitet'), h('th', sport ? 'Weitere Einträge' : 'Manuelle Einträge'))),
     h('tbody', rows)));
 }
 
@@ -247,6 +261,24 @@ export function reasonSummary(g, res) {
       h('span', reasonText(cfg, id), r ? h('small.muted', ` · ${(levels.find(l => l.id === r.level) || {}).label || ''}`) : null),
       h('strong', `${n}×`)))) : null,
     computed ? h('p.muted.small', `${computed} ${computed === 1 ? 'Stunde' : 'Stunden'} „berechnet aus Begründungen“.`) : null);
+}
+
+// PB: welche Merkmale wie oft gewählt wurden (Zahlen nur hier)
+export function merkmalSummary(g, res) {
+  const cfg = res.cfg || subjCfg(g);
+  const grund = res.steps.find(s => s.type === 'grund');
+  if (!grund || !grund.merkmale) return null;
+  const c = catOf(cfg, 'einschaetzung');
+  const known = merkmaleOf(cfg);
+  const rows = Object.entries(grund.merkmale)
+    .map(([id, n]) => ({ id, n, m: known.find(x => x.id === id) }))
+    .sort((a, b) => b.n - a.n || known.indexOf(a.m) - known.indexOf(b.m));
+  if (!rows.length && !grund.assessed) return h('p.muted.small', 'Im Zeitraum wurde noch keine Stunde eingeschätzt.');
+  return h('div',
+    rows.length ? h('ul.sum-list', rows.map(({ id, n, m }) => h('li',
+      h('span', itemText(cfg, c, id), m ? h('small.muted', ` · ${(c.levels.find(l => l.id === m.level) || {}).label || ''}`) : null),
+      h('strong', `${n}×`)))) : null,
+    h('p.muted.small', `${grund.assessed} ${grund.assessed === 1 ? 'Stunde' : 'Stunden'} eingeschätzt.`));
 }
 
 // Hinweis oben bei der Bearbeitung einer vergangenen Stunde
@@ -281,6 +313,7 @@ export function studentSummary(g, sid, p) {
     box.append(h('h4', 'Rechenschritte'), stepsTable(g, res));
     box.append(h('h4', 'Stunden'), lessonTable(g, sid, p));
     if (g.fach === 'sport') box.append(h('h4', 'Gewählte Textbausteine im Zeitraum'), reasonSummary(g, res));
+    else box.append(h('h4', 'Gewählte Merkmale im Zeitraum'), merkmalSummary(g, res));
     const hi = hintsOf(g, p).haeufung.filter(x => x.sid === sid);
     if (hi.length) box.append(h('p.warnbox', 'Häufung: ' + hi.map(x => `${x.n}× ${x.label}`).join(', ')));
   }

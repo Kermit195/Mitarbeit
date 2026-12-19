@@ -1,8 +1,8 @@
 // Tests für das Bewertungsmodell (Häufigkeiten und Notenpunkte), das Feedback und die Migration.
 // Läuft nur im Arbeitsspeicher; es werden keine Daten gespeichert.
 
-import { S, newData, getClass, migrate, SCHEMA_VERSION, addEntries, setLessonCounts, snapshotWerte } from '../js/model.js';
-import { compute, freqOf, weakSek2, lessonInfo, valueFromReasons, periodsOf } from '../js/grading.js';
+import { S, newData, getClass, migrate, SCHEMA_VERSION, addEntries, setLessonCounts, snapshotWerte, subjCfg } from '../js/model.js';
+import { compute, freqOf, weakSek2, lessonInfo, valueFromReasons, periodsOf, valueFromMerkmale } from '../js/grading.js';
 import { detectStufe } from '../js/defaults.js';
 import { validateGroups, werteGroups } from '../js/werte.js';
 import { buildFeedbackText, goalSteps } from '../js/feedback.js';
@@ -358,6 +358,113 @@ check('Häufigkeit: keine → null', freqOf(0, 20), null);
   const badPb = JSON.parse(JSON.stringify(S.data.settings.werte['pb-sek2']));
   badPb.baseByFreq.haeufig = 6;
   check('4.2 Prüfung: häufig < mehrfach → Warnung', validateGroups(werteGroups('pb', S.data.settings.subjects.pb), badPb).length, 1);
+}
+
+// ---------- Version 4.3: „Stunde einschätzen“ in PB ----------
+
+{
+  const ds = dates(12);
+  const assess = (g, d, reasons) => add(g, d, 'einschaetzung', { reasons, computed: true, level: valueFromMerkmale(subjCfg(g), reasons).level.id });
+  const step = (r, type, key) => r.steps.find(s => s.type === type && (!key || s.key === key));
+  let g = fresh('8a', 'pb');
+  const cfg = subjCfg(g);
+  const v = ids => { const r = valueFromMerkmale(cfg, ids); return [r.value, r.level.id]; };
+
+  check('4.3 Merkmale 11 + 5 → 8 → befriedigend', v(['m5', 'm12']), [8, 'befr']);
+  assess(g, ds[0], ['m5', 'm12']);
+  check('4.3 … zählt als Beitrag AFB I', lessonInfo(g, 'a', ds[0]).afb, 1);
+  check('4.3 Merkmale 14 + 11 → 12,5 → gut', v(['m1', 'm5']), [12.5, 'gut']);
+  g = fresh('8a', 'pb');
+  assess(g, ds[0], ['m1', 'm5']);
+  check('4.3 … zählt als Beitrag AFB II', lessonInfo(g, 'a', ds[0]).afb, 2);
+  check('4.3 Gleichstand 11 + 8 = 9,5 → die schlechtere Stufe (befriedigend)', v(['m5', 'm9']), [9.5, 'befr']);
+
+  g = fresh('8a', 'pb');
+  assess(g, ds[0], ['m18']);
+  let x = lessonInfo(g, 'a', ds[0]);
+  check('4.3 „Nebengespräche“ → mangelhaft, kein Beitrag, dazu Störung', [x.assess.level, x.afb, x.effects.some(y => y.eff.type === 'beitrag'), x.effects.some(y => y.eff.key === 'stoerung')], ['mang', 0, false, true]);
+
+  g = fresh('8a', 'pb');
+  lessons(g, ds);
+  assess(g, ds[0], ['m9']);
+  add(g, ds[0], 'rede', { level: 'III', sign: 1 });
+  x = lessonInfo(g, 'a', ds[0]);
+  let r = run(g);
+  check('4.3 Einschätzung befriedigend + manuell AFB III → eine Stunde mit Beitrag, Niveau AFB III', [step(r, 'grund').count, x.afb], [1, 3]);
+
+  g = fresh('8a', 'pb');
+  lessons(g, ds);
+  assess(g, ds[0], ['m19']);
+  add(g, ds[0], 'stoerung', { sign: -1 });
+  r = run(g);
+  check('4.3 Handynutzung + manuelle Störung → Störung zählt einmal', step(r, 'abzug', 'stoerung').count, 1);
+
+  g = fresh('8a', 'pb');
+  for (const d of ds) assess(g, d, ['m5', 'm6']);
+  r = run(g);
+  check('4.3 PB Sek I: jede Stunde gut → 11 + 2 = 13 → Note 1', [r.points, r.grade], [13, 1]);
+  g = fresh('12 GK', 'pb');
+  for (const d of ds) assess(g, d, ['m5', 'm6']);
+  check('4.3 PB Sek II: jede Stunde gut → 10 + 2 = 12', run(g).points, 12);
+  g = fresh('8a', 'pb');
+  for (const d of ds) assess(g, d, ['m9', 'm11']);
+  r = run(g);
+  check('4.3 PB Sek I: jede Stunde befriedigend → 11 → Note 2', [r.points, r.grade], [11, 2]);
+
+  // Klarstellung Qualitätszuschläge („häufig oder öfter“ schließt regelmäßig/durchgehend ein; AFB III ersetzt +2)
+  const q = (n, level) => { const h = fresh('8a', 'pb'); lessons(h, ds); for (const d of ds.slice(0, n)) add(h, d, 'rede', { level, sign: 1 }); const s = step(run(h), 'quality'); return s ? s.value : 0; };
+  check('4.3 Qualität: mehrfach AFB II → +1', q(3, 'II'), 1);
+  check('4.3 Qualität: häufig AFB II → +2', q(5, 'II'), 2);
+  check('4.3 Qualität: regelmäßig AFB II → +2', q(9, 'II'), 2);
+  check('4.3 Qualität: durchgehend AFB III → +4 (nicht +6)', q(12, 'III'), 4);
+  check('4.3 Qualität: regelmäßig AFB III → +4', q(9, 'III'), 4);
+
+  // Feedback: Merkmale als Belege, ohne Zahlen
+  g = fresh('8a', 'pb');
+  lessons(g, ds);
+  for (const d of ds.slice(0, 6)) assess(g, d, ['m5']);
+  const text = buildFeedbackText(g, 'a', P);
+  check('4.3 Feedback: „Häufig hast du Sachverhalte selbstständig erklärt und eingeordnet.“', text.includes('Häufig hast du Sachverhalte selbstständig erklärt und eingeordnet.'), true);
+  check('4.3 Feedback: keine Zahlen', /\d/.test(text), false);
+
+  // Einstellbare Zuordnung Stufe → AFB (je PB-Wertesatz)
+  const W = S.data.settings.werte['pb-sek1'];
+  W.assessAfb.gut = 'I';
+  g = fresh('8a', 'pb');
+  for (const d of ds) assess(g, d, ['m5', 'm6']);
+  check('4.3 Zuordnung geändert: „gut“ zählt als AFB I → 11 Punkte', run(g).points, 11);
+  W.assessAfb.gut = 'II';
+  const pbCfg = S.data.settings.subjects.pb;
+  const badAfb = JSON.parse(JSON.stringify(W));
+  badAfb.assessAfb.befr = 'III';
+  check('4.3 Prüfung: befriedigend zählt höher als gut → Warnung', validateGroups(werteGroups('pb', pbCfg), badAfb).length, 1);
+  check('4.3 Prüfung: Standardwerte PB ohne Warnung', validateGroups(werteGroups('pb', pbCfg), W), []);
+  check('4.3 PB Sek I und Sek II haben gleiche Standard-Merkmale', JSON.stringify(W.merkmale), JSON.stringify(S.data.settings.werte['pb-sek2'].merkmale));
+  // Merkmal-Stufe ändern wirkt sofort
+  W.merkmale.find(m => m.id === 'm5').level = 'sg';
+  check('4.3 Merkmal-Stufe geändert (m5 → sehr gut): 14 + 11 → 12,5',(() => { const r2 = valueFromMerkmale(subjCfg(g), ['m5', 'm6']); return [r2.value, r2.level.id]; })(), [12.5, 'gut']);
+  W.merkmale.find(m => m.id === 'm5').level = 'gut';
+}
+
+// ---------- Migration v6 → v7 ----------
+
+{
+  const d = newData();
+  d.schemaVersion = 6;
+  for (const id of ['pb-sek1', 'pb-sek2']) { delete d.settings.werte[id].merkmale; delete d.settings.werte[id].assessPts; delete d.settings.werte[id].assessAfb; }
+  d.settings.werte['pb-sek2'].baseByFreq.keine = 6;
+  d.settings.subjects.pb.cats = d.settings.subjects.pb.cats.filter(c => c.id !== 'einschaetzung');
+  const pb = d.groups.find(g => g.fach === 'pb');
+  pb.entries = [{ id: 'r1', sid: 's', cat: 'rede', level: 'II', sign: 1, date: '2026-12-01', ts: 0 }];
+  const before = JSON.stringify(pb.entries);
+  const m = migrate(JSON.parse(JSON.stringify(d)));
+  const cats = m.settings.subjects.pb.cats.map(c => c.id);
+  check('Migration v6→v7: Datenformat', m.schemaVersion, SCHEMA_VERSION);
+  check('… Kategorie „Stunde einschätzen“ direkt unter „Nicht anwesend“', cats.indexOf('einschaetzung'), cats.indexOf('abwesend') + 1);
+  check('… Merkmale und Stufenwerte in beiden PB-Sätzen', ['pb-sek1', 'pb-sek2'].map(id => [m.settings.werte[id].merkmale.length, m.settings.werte[id].assessPts.gut, m.settings.werte[id].assessAfb.sg]), [[21, 11, 'III'], [21, 11, 'III']]);
+  check('… eigene Werte bleiben (PB Sek II keine = 6)', m.settings.werte['pb-sek2'].baseByFreq.keine, 6);
+  check('… Einträge unverändert', JSON.stringify(m.groups.find(g => g.id === pb.id).entries), before);
+  check('… zweimal ausführen ändert nichts', JSON.stringify(migrate(JSON.parse(JSON.stringify(m)))), JSON.stringify(m));
 }
 
 // ---------- Migration v5 → v6 ----------

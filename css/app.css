@@ -674,3 +674,13 @@ small.was { color: var(--muted); font-size: .8rem; }
 .field.inline { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0 10px 0 0; }
 .field.inline select { width: auto; }
 .stufe-card { display: flex; flex-direction: column; gap: 4px; }
+
+/* 4.3: Merkmale (Stunde einschätzen PB) */
+.merkmal-level { margin: .6rem 0 1rem; }
+.merkmal-level h4 { margin: .2rem 0 .4rem; }
+.merkmal-row { border: 1px solid var(--border); border-radius: 10px; padding: .5rem; margin-bottom: .5rem; display: grid; gap: .4rem; }
+.merkmal-row.changed { background: var(--surface2); box-shadow: inset 3px 0 0 var(--primary); }
+.merkmal-main, .merkmal-fb { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+.merkmal-main input[type=text] { flex: 1 1 100%; min-width: 0; }
+.merkmal-fb input[type=text] { flex: 3 1 18rem; min-width: 0; }
+.merkmal-main select, .merkmal-fb select { flex: 1 1 10rem; }

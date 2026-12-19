@@ -4,7 +4,7 @@ import { h, fmtDate, fmtShort, weekday } from '../util.js';
 import { save, subjCfg, sortedStudents, studentLabel, findStudent, addLesson, entrySign } from '../model.js';
 import { go, render } from '../nav.js';
 import { formDialog, confirmDialog } from '../ui.js';
-import { periodsOf, currentPeriod, inRange, catOf, entryLabel, entryEffect, levelOf, exemptionInfo, EFFECT_LABEL, reasonsOf, reasonText, valueFromReasons } from '../grading.js';
+import { periodsOf, currentPeriod, inRange, catOf, entryLabel, entryEffect, levelOf, exemptionInfo, EFFECT_LABEL, reasonsOf, reasonText, valueFromReasons, itemsOf, itemText, valueFromItems } from '../grading.js';
 import { pushUndo } from '../undo.js';
 import { studentSummary } from './common.js';
 
@@ -50,7 +50,7 @@ function extraText(g, e) {
     const att = e.extra.attest ? 'ja' : e.extra.attestLater ? 'nachgereicht' : info.overdue ? 'nein – unentschuldigt' : 'fehlt noch';
     return ` · bis ${fmtDate(e.extra.bis)}, Attest: ${att}`;
   }
-  if (e.reasons && e.reasons.length) return ` · ${e.reasons.map(id => reasonText(subjCfg(g), id)).join('; ')}`;
+  if (e.reasons && e.reasons.length) { const cfg = subjCfg(g); return ` · ${e.reasons.map(id => itemText(cfg, catOf(cfg, e.cat), id)).join('; ')}`; }
   return '';
 }
 
@@ -82,11 +82,11 @@ async function editEntry(g, e) {
     fields.push({ name: 'sign', label: 'Wertung', type: 'select', options: [['1', '+ (Zuschlag)'], ['-1', `− (Abzug ${c.minus})`]], value: String(e.sign) });
   }
   if (c && c.levels) {
-    fields.push({ name: 'level', label: 'Stufe', type: 'select', options: c.levels.map(l => [l.id, c.kind === 'base' ? `${l.label} (${l.pts} P.)` : `${l.label}${l.effect ? ` (${EFFECT_LABEL[l.effect]})` : ''}`]), value: e.level });
+    fields.push({ name: 'level', label: 'Stufe', type: 'select', options: c.levels.map(l => [l.id, c.kind === 'base' || c.kind === 'assess' ? `${l.label} (${l.pts} P.)` : `${l.label}${l.effect ? ` (${EFFECT_LABEL[l.effect]})` : ''}`]), value: e.level });
   }
-  const reasonsCfg = c && c.kind === 'base' ? reasonsOf(cfg) : null;
+  const reasonsCfg = c && (c.kind === 'base' || c.kind === 'assess') ? itemsOf(cfg, c) : null;
   if (reasonsCfg) {
-    fields.push({ name: 'computed', label: 'Stufe aus den Begründungen berechnen („Stunde einschätzen“)', type: 'checkbox', value: !!e.computed });
+    fields.push({ name: 'computed', label: c.kind === 'assess' ? 'Stufe aus den Merkmalen berechnen' : 'Stufe aus den Begründungen berechnen („Stunde einschätzen“)', type: 'checkbox', value: !!e.computed });
     for (const r of reasonsCfg) {
       const lv = c.levels.find(l => l.id === r.level);
       fields.push({ name: 'r_' + r.id, label: `${r.text} (${lv ? lv.label : '–'})`, type: 'checkbox', value: (e.reasons || []).includes(r.id) });
@@ -132,10 +132,10 @@ async function editEntry(g, e) {
     const keep = (e.reasons || []).filter(id => !reasonsCfg.some(r => r.id === id));
     const all = [...ids, ...keep];
     if (all.length) e.reasons = all; else delete e.reasons;
-    const calc = res.computed ? valueFromReasons(cfg, all) : null;
+    const calc = res.computed ? valueFromItems(cfg, c, all) : null;
     if (calc) {
       e.computed = true; e.value = calc.value; e.level = calc.level.id;
-      e.sign = Math.sign(calc.value - Number(c.levels.find(l => l.id === cfg.defaultLevel).pts));
+      e.sign = Math.sign(calc.value - Number(c.levels.find(l => l.id === (c.kind === 'assess' ? 'befr' : cfg.defaultLevel)).pts));
     } else { delete e.computed; delete e.value; }
   }
   addLesson(g, e.date);
