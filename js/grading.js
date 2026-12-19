@@ -73,7 +73,11 @@ export function entryLabel(cfg, e) {
   if (!c) return 'Unbekannte Kategorie';
   const l = levelOf(cfg, e);
   let s = c.label;
-  if (c.kind === 'base' && l) s = `Einsatz ${l.label}`;
+  if (c.kind === 'base') {
+    const x = einsatzOf(cfg, e);
+    const lv = c.levels.find(y => y.id === x.level);
+    s = `Einsatz ${lv ? lv.label : x.level || '?'}` + (x.computed ? ` (${fmtValue(x.value)}, berechnet aus Begründungen)` : '');
+  }
   else if (l) s = l.label === c.label ? c.label : `${c.label}${l.label === '+' ? ' +' : ` ${l.label}`}`;
   else if (!c.neutral && !c.kind && c.plus && c.minus) s += e.sign > 0 ? ' +' : ' −';
   if (e.sub) s += ` – ${e.sub}`;
@@ -107,7 +111,23 @@ export function ensureRec(g, p) {
   return g.closed[p.id];
 }
 
-export const lessonsIn = (g, p) => g.lessons.filter(d => inRange(d, p));
+// Gezählte Stunden: angelegt und nicht auf „zählt nicht“ gesetzt
+export const isOff = (g, date) => (g.lessonsOff || []).includes(date);
+export const countedLessons = g => g.lessons.filter(d => !(g.lessonsOff || []).includes(d));
+export const lessonsIn = (g, p) => countedLessons(g).filter(d => inRange(d, p));
+export const lessonsOffIn = (g, p) => (g.lessonsOff || []).filter(d => g.lessons.includes(d) && inRange(d, p));
+
+// Zeitraum, in dem ein Tag liegt (abgeschlossene zuerst, damit der Schreibschutz greift)
+export function periodAt(g, date) {
+  const ps = periodsOf(g).filter(p => inRange(date, p));
+  return ps.find(p => p.rec && p.rec.closedAt) || ps.find(p => !p.orphan) || ps[0] || null;
+}
+
+// Stunden in abgeschlossenen Zeiträumen sind schreibgeschützt
+export function isLockedDate(g, date) {
+  return periodsOf(g).some(p => inRange(date, p) && p.rec && p.rec.closedAt);
+}
+export const LOCKED_TEXT = 'Zeitraum abgeschlossen, Note bereits bestätigt';
 
 // ---------- Anwesenheit, Befreiung ----------
 
@@ -126,7 +146,7 @@ export function dayStatus(g, sid, date) {
 export function exemptionInfo(g, e, now = today()) {
   const ex = e.extra || {};
   const excused = !!(ex.attest || ex.attestLater);
-  const deadline = g.lessons.find(d => d > e.date) || null;
+  const deadline = countedLessons(g).find(d => d > e.date) || null;
   const overdue = !excused && !!deadline && now > deadline;
   return { excused, deadline, overdue, pending: !excused && !overdue };
 }
@@ -146,6 +166,52 @@ export function attendance(g, date = today()) {
     if (ds.exempt) exempt++;
   }
   return { present, total: g.students.length, exempt };
+}
+
+// ---------- Einsatzstufen und Textbausteine (Sport) ----------
+
+export const reasonsOf = cfg => {
+  const r = catOf(cfg, 'einsatzstufe')?.reasons;
+  return Array.isArray(r) ? r : [];
+};
+export const reasonById = (cfg, id) => reasonsOf(cfg).find(r => r.id === id) || null;
+export const reasonText = (cfg, id) => (reasonById(cfg, id) || {}).text || id;
+
+const levelPts = (levels, id) => {
+  const l = levels.find(x => x.id === id);
+  return l ? Number(l.pts) : null;
+};
+
+// Nächstliegende Stufe zu einem Wert; bei Gleichstand die schlechtere (niedrigere Punkte)
+export function nearestLevel(levels, value) {
+  let best = null;
+  for (const l of levels) {
+    const d = Math.abs(Number(l.pts) - value);
+    if (!best || d < best.d - 1e-9 || (Math.abs(d - best.d) < 1e-9 && Number(l.pts) < Number(best.l.pts))) best = { l, d };
+  }
+  return best ? best.l : null;
+}
+
+// Einsatzwert aus Textbausteinen: Durchschnitt der Punktwerte ihrer Stufen (null, wenn keiner gewählt ist)
+export function valueFromReasons(cfg, ids) {
+  const levels = catOf(cfg, 'einsatzstufe').levels;
+  const pts = (ids || []).map(id => reasonById(cfg, id)).filter(Boolean).map(r => levelPts(levels, r.level)).filter(x => x !== null);
+  if (!pts.length) return null;
+  const value = pts.reduce((a, b) => a + b, 0) / pts.length;
+  return { value, level: nearestLevel(levels, value) };
+}
+
+// Einsatz einer Stunde: { level, value, computed }. Berechnete Einträge werden mit den aktuellen Einstellungen neu ermittelt.
+export function einsatzOf(cfg, e, fallbackLevel) {
+  const levels = catOf(cfg, 'einsatzstufe').levels;
+  const def = levelPts(levels, cfg.defaultLevel) ?? 8;
+  if (e && e.computed) {
+    const r = valueFromReasons(cfg, e.reasons);
+    if (r) return { level: r.level.id, value: r.value, computed: true };
+    if (Number.isFinite(e.value)) return { level: e.level, value: e.value, computed: true };
+  }
+  const id = e ? e.level : fallbackLevel;
+  return { level: id, value: levelPts(levels, id) ?? def, computed: false };
 }
 
 // ---------- Stunde einer Person ----------
@@ -169,12 +235,12 @@ export function lessonInfo(g, sid, date) {
   }
   const effects = day.map(e => ({ e, eff: entryEffect(cfg, e) })).filter(x => x.eff);
   const zero = unexcused || effects.some(x => x.eff.zero);
-  let level = null, levelEntry = null;
+  let level = null, levelEntry = null, value = null, computed = false;
   if (g.fach === 'sport') {
     levelEntry = [...day].reverse().find(e => catOf(cfg, e.cat)?.kind === 'base') || null;
-    level = levelEntry ? levelEntry.level : defaultLevelId(g, cfg, date);
+    ({ level, value, computed } = einsatzOf(cfg, levelEntry, defaultLevelId(g, cfg, date)));
   }
-  return { graded: true, zero, unexcused, level, levelEntry, effects, day };
+  return { graded: true, zero, unexcused, level, value, computed, levelEntry, effects, day };
 }
 
 // ---------- Note ----------
@@ -231,7 +297,8 @@ export function compute(g, sid, p) {
     const lv = infos.filter(x => !x.zero);
     const levelCounts = {};
     for (const x of lv) levelCounts[x.level] = (levelCounts[x.level] || 0) + 1;
-    const base = lv.length ? lv.reduce((a, x) => a + pts(x.level), 0) / lv.length : pts(cfg.defaultLevel);
+    // Für die Note zählt der genaue Wert der Stunde (bei „Stunde einschätzen“ der Durchschnitt der Bausteine)
+    const base = lv.length ? lv.reduce((a, x) => a + x.value, 0) / lv.length : pts(cfg.defaultLevel);
     const reasons = {};
     for (const x of lv) for (const r of (x.levelEntry && x.levelEntry.reasons) || []) reasons[r] = (reasons[r] || 0) + 1;
     const notes = lv.filter(x => x.levelEntry && x.levelEntry.note).map(x => ({ date: x.date, level: x.level, note: x.levelEntry.note }));
@@ -278,7 +345,7 @@ export function compute(g, sid, p) {
   const points = total ? roundPoints(raw) : null;
   const grade = displayGrade(g, points);
   let n = 0;
-  for (const e of g.entries) if (e.sid === sid && inRange(e.date, p) && isRating(cfg, e)) n++;
+  for (const e of g.entries) if (e.sid === sid && inRange(e.date, p) && !isOff(g, e.date) && isRating(cfg, e)) n++;
   if (g.fach === 'pb') for (const t of g.tasks) if (inRange(t.date, p) && t.results[sid] && t.results[sid] !== 'abs') n++;
   return {
     total, lessons: lessonsIn(g, p).length, steps, raw, points, grade, n,
@@ -289,7 +356,7 @@ export function compute(g, sid, p) {
 // ---------- Hinweise ----------
 
 export function countMinus(g, sid, cat, p) {
-  return g.entries.filter(e => e.sid === sid && e.cat === cat && e.sign < 0 && inRange(e.date, p)).length;
+  return g.entries.filter(e => e.sid === sid && e.cat === cat && e.sign < 0 && inRange(e.date, p) && !isOff(g, e.date)).length;
 }
 
 export function hintsOf(g, p) {
@@ -300,7 +367,7 @@ export function hintsOf(g, p) {
   for (const st of g.students) {
     const counts = {};
     for (const e of g.entries) {
-      if (e.sid !== st.id || !(e.sign < 0) || !inRange(e.date, p)) continue;
+      if (e.sid !== st.id || !(e.sign < 0) || !inRange(e.date, p) || isOff(g, e.date)) continue;
       const c = catOf(cfg, e.cat);
       if (c && !c.neutral && c.kind !== 'base') counts[e.cat] = (counts[e.cat] || 0) + 1;
     }
@@ -318,7 +385,7 @@ export function redeStats(g, p) {
   const counts = {}, levels = {};
   for (const st of g.students) { counts[st.id] = 0; levels[st.id] = { I: 0, II: 0, III: 0 }; }
   for (const e of g.entries) {
-    if (e.cat !== 'rede' || !inRange(e.date, p) || !(e.sid in counts)) continue;
+    if (e.cat !== 'rede' || !inRange(e.date, p) || isOff(g, e.date) || !(e.sid in counts)) continue;
     counts[e.sid]++;
     if (e.level in levels[e.sid]) levels[e.sid][e.level]++;
   }
@@ -326,5 +393,8 @@ export function redeStats(g, p) {
   const avg = n ? Object.values(counts).reduce((a, b) => a + b, 0) / n : 0;
   return { counts, levels, avg };
 }
+
+// Einsatzwert anzeigen: ganze Zahlen ohne Nachkommastellen, sonst höchstens zwei (8 · 9,5 · 8,33)
+export const fmtValue = x => (Number.isInteger(x) ? String(x) : fmtNum(x, 2).replace(/0$/, ''));
 
 export const fmtSigned = x => (x > 0 ? '+' : x < 0 ? '−' : '±') + fmtNum(Math.abs(x), Number.isInteger(x) ? 0 : 2);

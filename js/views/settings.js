@@ -192,17 +192,39 @@ function subjectSection(fach) {
           field('Feedback-Satz (Du-Form)', textArea(l.fb, v => { l.fb = v; }, 2)),
           field('Ziel-Satz (wenn diese Stufe die nächstbessere ist)', textArea(l.ziel, v => { l.ziel = v; }, 2)))));
     }
-    for (const [dir, title] of [['down', 'Textbausteine nach unten'], ['up', 'Textbausteine nach oben']]) {
-      parts.push(h('details.cat-edit', h('summary', h('span', title), h('small', `${stufe.reasons[dir].length} Bausteine · Feedback-Satz mit {freq}`)),
+    // Textbausteine: jeder gehört zu einer Stufe und hat deren Punktwert („Stunde einschätzen“ = Durchschnitt)
+    parts.push(h('h3', 'Textbausteine der Einsatzstufen'));
+    parts.push(h('p.muted.small', 'Jeder Baustein hat die Stufe und damit den Punktwert, unter der er steht. Bei „Stunde einschätzen“ zählt der Durchschnitt der gewählten Bausteine. Der Feedback-Satz ({freq} = Häufigkeitswort) erscheint unter „Das ist dir gelungen“ oder „Daran kannst du arbeiten“.'));
+    if (!Array.isArray(stufe.reasons)) stufe.reasons = [];
+    const levelSelect = r => {
+      const s = h('select', { onChange: e => { r.level = e.target.value; save(); render(); } }, stufe.levels.map(l => h('option', { value: l.id }, `${l.label} (${l.pts})`)));
+      s.value = r.level;
+      return s;
+    };
+    const toneSelect = r => {
+      const s = h('select', { onChange: e => { r.tone = e.target.value; save(); } }, h('option', { value: 'gelungen' }, 'Das ist dir gelungen'), h('option', { value: 'arbeiten' }, 'Daran kannst du arbeiten'));
+      s.value = r.tone || 'arbeiten';
+      return s;
+    };
+    for (const l of stufe.levels) {
+      const list = stufe.reasons.filter(r => r.level === l.id);
+      parts.push(h('details.cat-edit', h('summary', h('span', `Bausteine „${l.label}“ (${l.pts} Punkte)`), h('small', `${list.length} ${list.length === 1 ? 'Baustein' : 'Bausteine'}`)),
         h('div.set-body',
-          stufe.reasons[dir].map(r => h('div.points-row',
+          list.map(r => h('div.points-row',
             field('Baustein', textInput(r.text, v => { if (v) r.text = v; })),
+            field('Stufe', levelSelect(r)),
             field('Feedback-Satz', textInput(r.fb, v => { r.fb = v; })),
-            h('div.btnrow.left', btn('Entfernen', () => { stufe.reasons[dir] = stufe.reasons[dir].filter(x => x !== r); save(); render(); }, 'ghost danger')))),
+            field('Im Feedback unter', toneSelect(r)),
+            h('div.btnrow.left', btn('Entfernen', () => { stufe.reasons = stufe.reasons.filter(x => x !== r); save(); render(); }, 'ghost danger')))),
           h('div.btnrow.left', btn('＋ Baustein', () => {
-            stufe.reasons[dir].push({ id: (dir === 'up' ? 'u' : 'd') + uid(), text: 'Neuer Baustein', fb: 'Du hast {freq} …' });
+            const def = stufe.levels.find(x => x.id === cfg.defaultLevel);
+            stufe.reasons.push({ id: 'r' + uid(), level: l.id, tone: Number(l.pts) >= Number(def ? def.pts : 8) ? 'gelungen' : 'arbeiten', text: 'Neuer Baustein', fb: 'Du hast {freq} …' });
             save(); render();
           }, 'ghost')))));
+    }
+    const orphans = stufe.reasons.filter(r => !stufe.levels.some(l => l.id === r.level));
+    if (orphans.length) {
+      parts.push(h('p.warnbox', `Ohne gültige Stufe: ${orphans.map(r => r.text).join(', ')}`), h('div.btnrow.left', btn('Der Standardstufe zuordnen', () => { for (const r of orphans) r.level = cfg.defaultLevel; save(); render(); }, 'ghost')));
     }
     parts.push(h('h3', 'Zuschlag: Stunden mit mindestens einem Plus-Eintrag'));
     parts.push(freqRow(cfg.plusBonus, 'Zuschlag'));

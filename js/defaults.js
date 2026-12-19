@@ -131,28 +131,9 @@ export function sportConfig() {
           { id: 'mang', label: 'mangelhaft', pts: 2, desc: 'Beteiligt sich kaum und nur nach Aufforderung, steht überwiegend herum.', fb: 'Du hast dich kaum und nur nach Aufforderung beteiligt.', ziel: 'Mach bei den Übungen mit, auch ohne Aufforderung.' },
           { id: 'ung', label: 'ungenügend', pts: 0, desc: 'Verweigert die Mitarbeit trotz Aufforderung.', fb: 'Du hast die Mitarbeit trotz Aufforderung verweigert.' },
         ],
-        reasons: {
-          down: [
-            { id: 'd1', text: 'in Übungsphasen nicht aktiv', fb: 'Du warst {freq} in Übungsphasen nicht aktiv.' },
-            { id: 'd2', text: 'steht häufig herum / wartet ab', fb: 'Du hast {freq} herumgestanden oder abgewartet.' },
-            { id: 'd3', text: 'führt Übungen nur halbherzig oder unvollständig aus', fb: 'Du hast {freq} Übungen nur halbherzig oder unvollständig ausgeführt.' },
-            { id: 'd4', text: 'muss mehrfach aufgefordert werden', fb: 'Du musstest {freq} mehrfach aufgefordert werden.' },
-            { id: 'd5', text: 'hält sich nicht an Übungsanweisungen', fb: 'Du hast dich {freq} nicht an Übungsanweisungen gehalten.' },
-            { id: 'd6', text: 'verlässt ohne Grund die Station', fb: 'Du hast {freq} ohne Grund die Station verlassen.' },
-            { id: 'd7', text: 'weicht Belastung aus, setzt sich ab', fb: 'Du bist {freq} der Belastung ausgewichen.' },
-            { id: 'd8', text: 'beschäftigt sich mit anderen Dingen', fb: 'Du hast dich {freq} mit anderen Dingen beschäftigt.' },
-            { id: 'd9', text: 'lenkt Mitschüler:innen ab', fb: 'Du hast {freq} Mitschüler:innen abgelenkt.' },
-            { id: 'd10', text: 'stört den Unterricht wiederholt', fb: 'Du hast {freq} den Unterricht gestört.' },
-          ],
-          up: [
-            { id: 'u1', text: 'übt konzentriert und ausdauernd', fb: 'Du hast {freq} konzentriert und ausdauernd geübt.' },
-            { id: 'u2', text: 'zeigt durchgehend hohe Anstrengungsbereitschaft', fb: 'Du hast {freq} hohe Anstrengungsbereitschaft gezeigt.' },
-            { id: 'u3', text: 'stellt Rückfragen zur Bewegungsausführung', fb: 'Du hast {freq} Rückfragen zur Bewegungsausführung gestellt.' },
-            { id: 'u4', text: 'setzt Korrekturen sofort um', fb: 'Du hast {freq} Korrekturen sofort umgesetzt.' },
-            { id: 'u5', text: 'übt über die Aufgabe hinaus', fb: 'Du hast {freq} über die Aufgabe hinaus geübt.' },
-            { id: 'u6', text: 'unterstützt Mitschüler:innen beim Üben', fb: 'Du hast {freq} Mitschüler:innen beim Üben unterstützt.' },
-          ],
-        },
+        // Textbausteine (ab Version 4.1): jeder Baustein gehört fest zu einer Stufe und hat deren Punktwert.
+        // tone: im Feedback unter „gelungen“ oder „arbeiten“
+        reasons: defaultReasons(),
       },
       { id: 'unpuenktlich', label: 'Unpünktlich', section: 'abzug', minus: 'leicht', fb: 'Du bist {freq} zu spät gekommen.', ziel: 'Komm pünktlich.' },
       {
@@ -205,6 +186,32 @@ export function sportConfig() {
     },
     feedback: defaultFeedbackFrame(),
   };
+}
+
+// Textbausteine der Einsatzstufen (Sport), geordnet von sehr gut bis ungenügend
+export function defaultReasons() {
+  return [
+    { id: 'u5', level: 'sg', tone: 'gelungen', text: 'übt über die Aufgabe hinaus', fb: 'Du hast {freq} über die Aufgabe hinaus geübt.' },
+    { id: 'u3', level: 'sg', tone: 'gelungen', text: 'stellt Rückfragen zur Bewegungsausführung', fb: 'Du hast {freq} Rückfragen zur Bewegungsausführung gestellt.' },
+    { id: 'u4', level: 'sg', tone: 'gelungen', text: 'setzt Korrekturen sofort um', fb: 'Du hast {freq} Korrekturen sofort umgesetzt.' },
+    { id: 'u1', level: 'gut', tone: 'gelungen', text: 'übt konzentriert und ausdauernd', fb: 'Du hast {freq} konzentriert und ausdauernd geübt.' },
+    { id: 'u2', level: 'gut', tone: 'gelungen', text: 'zeigt durchgehend hohe Anstrengungsbereitschaft', fb: 'Du hast {freq} hohe Anstrengungsbereitschaft gezeigt.' },
+    { id: 'u6', level: 'gut', tone: 'gelungen', text: 'unterstützt Mitschüler:innen beim Üben', fb: 'Du hast {freq} Mitschüler:innen beim Üben unterstützt.' },
+    { id: 'b1', level: 'befr', tone: 'gelungen', text: 'macht die Übungen mit, ohne besonders hervorzutreten', fb: 'Du hast {freq} die Übungen mitgemacht.' },
+    { id: 'b2', level: 'befr', tone: 'gelungen', text: 'arbeitet nach Aufforderung zuverlässig', fb: 'Du hast {freq} nach Aufforderung zuverlässig gearbeitet.' },
+    { id: 'b3', level: 'befr', tone: 'arbeiten', text: 'ist zeitweise unkonzentriert', fb: 'Du warst {freq} zeitweise unkonzentriert.' },
+    { id: 'd1', level: 'ausr', tone: 'arbeiten', text: 'in Übungsphasen nicht aktiv', fb: 'Du warst {freq} in Übungsphasen nicht aktiv.' },
+    { id: 'd2', level: 'ausr', tone: 'arbeiten', text: 'steht häufig herum / wartet ab', fb: 'Du hast {freq} herumgestanden oder abgewartet.' },
+    { id: 'd3', level: 'ausr', tone: 'arbeiten', text: 'führt Übungen nur halbherzig oder unvollständig aus', fb: 'Du hast {freq} Übungen nur halbherzig oder unvollständig ausgeführt.' },
+    { id: 'd4', level: 'ausr', tone: 'arbeiten', text: 'muss mehrfach aufgefordert werden', fb: 'Du musstest {freq} mehrfach aufgefordert werden.' },
+    { id: 'd5', level: 'ausr', tone: 'arbeiten', text: 'hält sich nicht an Übungsanweisungen', fb: 'Du hast dich {freq} nicht an Übungsanweisungen gehalten.' },
+    { id: 'd8', level: 'ausr', tone: 'arbeiten', text: 'beschäftigt sich mit anderen Dingen', fb: 'Du hast dich {freq} mit anderen Dingen beschäftigt.' },
+    { id: 'd6', level: 'mang', tone: 'arbeiten', text: 'verlässt ohne Grund die Station', fb: 'Du hast {freq} ohne Grund die Station verlassen.' },
+    { id: 'd7', level: 'mang', tone: 'arbeiten', text: 'weicht Belastung aus, setzt sich ab', fb: 'Du bist {freq} der Belastung ausgewichen.' },
+    { id: 'd9', level: 'mang', tone: 'arbeiten', text: 'lenkt Mitschüler:innen ab', fb: 'Du hast {freq} Mitschüler:innen abgelenkt.' },
+    { id: 'd10', level: 'mang', tone: 'arbeiten', text: 'stört den Unterricht wiederholt', fb: 'Du hast {freq} den Unterricht gestört.' },
+    { id: 'n1', level: 'ung', tone: 'arbeiten', text: 'verweigert die Mitarbeit trotz Aufforderung', fb: 'Du hast {freq} die Mitarbeit trotz Aufforderung verweigert.' },
+  ];
 }
 
 // ---------- Politische Bildung ----------

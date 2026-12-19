@@ -4,7 +4,7 @@ import { h, fmtDate, fmtShort, weekday } from '../util.js';
 import { save, subjCfg, sortedStudents, studentLabel, findStudent, addLesson, entrySign } from '../model.js';
 import { go, render } from '../nav.js';
 import { formDialog, confirmDialog } from '../ui.js';
-import { periodsOf, currentPeriod, inRange, catOf, entryLabel, entryEffect, levelOf, exemptionInfo, EFFECT_LABEL } from '../grading.js';
+import { periodsOf, currentPeriod, inRange, catOf, entryLabel, entryEffect, levelOf, exemptionInfo, EFFECT_LABEL, reasonsOf, reasonText, valueFromReasons } from '../grading.js';
 import { pushUndo } from '../undo.js';
 import { studentSummary } from './common.js';
 
@@ -50,10 +50,7 @@ function extraText(g, e) {
     const att = e.extra.attest ? 'ja' : e.extra.attestLater ? 'nachgereicht' : info.overdue ? 'nein – unentschuldigt' : 'fehlt noch';
     return ` · bis ${fmtDate(e.extra.bis)}, Attest: ${att}`;
   }
-  if (e.reasons && e.reasons.length) {
-    const r = catOf(subjCfg(g), 'einsatzstufe')?.reasons;
-    if (r) return ` · ${e.reasons.map(id => ([...r.up, ...r.down].find(x => x.id === id) || {}).text || id).join('; ')}`;
-  }
+  if (e.reasons && e.reasons.length) return ` · ${e.reasons.map(id => reasonText(subjCfg(g), id)).join('; ')}`;
   return '';
 }
 
@@ -87,10 +84,12 @@ async function editEntry(g, e) {
   if (c && c.levels) {
     fields.push({ name: 'level', label: 'Stufe', type: 'select', options: c.levels.map(l => [l.id, c.kind === 'base' ? `${l.label} (${l.pts} P.)` : `${l.label}${l.effect ? ` (${EFFECT_LABEL[l.effect]})` : ''}`]), value: e.level });
   }
-  const reasonsCfg = c && c.kind === 'base' ? c.reasons : null;
+  const reasonsCfg = c && c.kind === 'base' ? reasonsOf(cfg) : null;
   if (reasonsCfg) {
-    for (const r of [...reasonsCfg.up, ...reasonsCfg.down]) {
-      fields.push({ name: 'r_' + r.id, label: r.text, type: 'checkbox', value: (e.reasons || []).includes(r.id) });
+    fields.push({ name: 'computed', label: 'Stufe aus den Begründungen berechnen („Stunde einschätzen“)', type: 'checkbox', value: !!e.computed });
+    for (const r of reasonsCfg) {
+      const lv = c.levels.find(l => l.id === r.level);
+      fields.push({ name: 'r_' + r.id, label: `${r.text} (${lv ? lv.label : '–'})`, type: 'checkbox', value: (e.reasons || []).includes(r.id) });
     }
   }
   if (c && c.subs && c.subs.length) {
@@ -128,8 +127,16 @@ async function editEntry(g, e) {
     e.sign = entrySign(cfg, c, c.levels.find(x => x.id === res.level), e.sign);
   }
   if (reasonsCfg) {
-    const ids = [...reasonsCfg.up, ...reasonsCfg.down].filter(r => res['r_' + r.id]).map(r => r.id);
-    if (ids.length) e.reasons = ids; else delete e.reasons;
+    const ids = reasonsCfg.filter(r => res['r_' + r.id]).map(r => r.id);
+    // Bausteine, die es in den Einstellungen nicht mehr gibt, bleiben erhalten
+    const keep = (e.reasons || []).filter(id => !reasonsCfg.some(r => r.id === id));
+    const all = [...ids, ...keep];
+    if (all.length) e.reasons = all; else delete e.reasons;
+    const calc = res.computed ? valueFromReasons(cfg, all) : null;
+    if (calc) {
+      e.computed = true; e.value = calc.value; e.level = calc.level.id;
+      e.sign = Math.sign(calc.value - Number(c.levels.find(l => l.id === cfg.defaultLevel).pts));
+    } else { delete e.computed; delete e.value; }
   }
   addLesson(g, e.date);
   if ('sub' in res) { if (res.sub) e.sub = res.sub; else delete e.sub; }

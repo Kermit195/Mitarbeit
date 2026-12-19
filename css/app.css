@@ -609,3 +609,47 @@ body.presenting #app, body.presenting .overlay, body.presenting .toast { display
   .sgrid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
   .p-scale { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ---------- Version 4.1: Stunde einschätzen, Kalender, nachträgliche Bearbeitung ---------- */
+.lesson-chip button.lc-open { width: auto; height: auto; padding: 4px 2px; color: var(--text); font-weight: 600; }
+.lesson-chip.off { background: var(--warn-bg); color: var(--warn); }
+.lesson-chip.off button.lc-open { color: var(--warn); }
+.chip-btn.toggle.ok, .chip-static.ok { background: var(--plus-bg); color: var(--plus); border-color: transparent; }
+.chip-btn.toggle.off, .chip-static.off { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.tag.off { background: var(--warn-bg); color: var(--warn); }
+.lesson-table tr.off td { opacity: .7; }
+.more-reasons { margin: 4px 0 12px; }
+.more-reasons summary { cursor: pointer; font-weight: 600; color: var(--primary); padding: 6px 0; }
+.reason-chips.level-group { margin: 4px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.assess-result { background: var(--surface2); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+.assess-result p { margin: 4px 0; }
+.assess-result .tag { margin-left: 8px; }
+.assess-result .seg.levels { flex-wrap: wrap; margin-top: 6px; }
+.rb.assess { min-width: 140px; }
+.banner.editday { background: var(--primary); color: var(--primary-ink); }
+.banner.editday small { display: block; font-weight: 600; opacity: .9; }
+.banner.editday.locked { background: var(--warn-bg); color: var(--warn); }
+.banner.editday .btn.ghost { background: var(--surface); }
+.banner.editday .btn.primary { background: var(--primary-ink); color: var(--primary); border-color: transparent; }
+.banner.editday.locked .btn.primary { background: var(--primary); color: var(--primary-ink); }
+.cal-btn { white-space: nowrap; }
+.cal-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; font-size: 1.1rem; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-wd { text-align: center; font-size: .8rem; font-weight: 700; color: var(--muted); padding: 4px 0; }
+.cal-cell { font: inherit; position: relative; min-height: 52px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--text); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.cal-cell.empty { cursor: default; }
+.cal-cell.period { background: var(--primary-soft); }
+.cal-cell.closed { background: var(--surface2); }
+.cal-cell.future { color: var(--muted); }
+.cal-cell.today { border-color: var(--primary); }
+.cal-cell.shown { box-shadow: inset 0 0 0 2px var(--primary); }
+.cal-cell.on .cal-num { font-weight: 800; }
+.cal-cell.on .cal-dot { color: var(--plus); }
+.cal-cell.off .cal-dot { color: var(--warn); }
+.cal-dot { font-size: .8rem; line-height: 1; }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 12px 0 4px; font-size: .9rem; color: var(--muted); }
+.cal-key { display: inline-block; min-width: 14px; height: 14px; border-radius: 4px; vertical-align: middle; text-align: center; line-height: 14px; }
+.cal-key.on { color: var(--plus); }
+.cal-key.off { color: var(--warn); }
+.cal-key.period { background: var(--primary-soft); border: 1px solid var(--primary); }
+.cal-key.closed { background: var(--surface2); border: 1px solid var(--border); }

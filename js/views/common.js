@@ -1,13 +1,13 @@
 // Gemeinsame Bausteine der Lerngruppen-Ansichten
 
 import { h, fmtShort, fmtDate, weekday, today, fmtNum } from '../util.js';
-import { S, save, subjCfg, isSek2, findStudent, studentLabel, addLesson } from '../model.js';
+import { S, save, subjCfg, isSek2, findStudent, studentLabel, addLesson, lessonCounts, setLessonCounts, deleteLesson } from '../model.js';
 import { render, go } from '../nav.js';
-import { openSheet, btn } from '../ui.js';
+import { openSheet, btn, toast, confirmDialog } from '../ui.js';
 import { FREQ_LABELS, GRADE_WORDS } from '../defaults.js';
 import {
   hintsOf, exemptionsMissingAttest, compute, lessonInfo, lessonsIn, entryLabel, weakSek2, attendance, catOf, keyInfo,
-  fmtSigned, gradeFromPoints, EFFECT_LABEL,
+  fmtSigned, gradeFromPoints, EFFECT_LABEL, isLockedDate, LOCKED_TEXT, lessonsOffIn, reasonsOf, reasonText, fmtValue,
 } from '../grading.js';
 import { pushUndo } from '../undo.js';
 
@@ -50,22 +50,40 @@ export function pressable(el, onTap, onLong) {
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
 
-export function infoBar(g, p) {
+export function infoBar(g, p, date = today()) {
   const items = [];
+  const isToday = date === today();
+  const locked = isLockedDate(g, date);
   if (p) items.push(h('span.period', `${p.label} · ${fmtShort(p.start)}–${fmtShort(p.end)}`));
   else items.push(h('button.chip-btn.warn', { type: 'button', onClick: () => go({ name: 'group', groupId: g.id, tab: 'zeitraum' }) }, 'Noch kein Zeitraum – jetzt anlegen'));
-  const at = attendance(g);
-  items.push(h('span.chip-static.att', { title: 'Anwesend heute' }, `Anwesend: ${at.present} / ${at.total}`,
+  const at = attendance(g, date);
+  items.push(h('span.chip-static.att', { title: isToday ? 'Anwesend heute' : `Anwesend am ${fmtDate(date)}` }, `Anwesend: ${at.present} / ${at.total}`,
     g.fach === 'sport' && at.exempt ? h('small', ` · davon ${at.exempt} befreit`) : null));
-  const t = today();
-  if (g.lessons.includes(t)) {
-    items.push(h('span.chip-static.ok', { title: 'Heute zählt als Stunde. Entfernen unter „Zeiträume & Noten“.' }, '✓ Heutige Stunde zählt'));
+  // Schalter „Stunde zählt“ (heute und nachträglich)
+  if (!g.lessons.includes(date)) {
+    if (!locked) {
+      items.push(h('button.chip-btn', {
+        type: 'button',
+        title: 'Wird automatisch beim ersten Eintrag des Tages gezählt',
+        onClick: () => { pushUndo(g, 'Stunde gezählt'); addLesson(g, date); save(); render(); },
+      }, isToday ? '＋ Heutige Stunde zählen' : '＋ Stunde zählen'));
+    }
   } else {
-    items.push(h('button.chip-btn', {
-      type: 'button',
-      title: 'Wird automatisch beim ersten Eintrag des Tages gezählt',
-      onClick: () => { pushUndo(g, 'Stunde gezählt'); addLesson(g, t); save(); render(); },
-    }, '＋ Heutige Stunde zählen'));
+    const counts = lessonCounts(g, date);
+    const label = counts ? '✓ Stunde zählt' : '✗ Stunde zählt nicht';
+    if (locked) items.push(h('span.chip-static' + (counts ? '.ok' : '.off'), label));
+    else {
+      items.push(h('button.chip-btn.toggle' + (counts ? '.ok' : '.off'), {
+        type: 'button', role: 'switch', 'aria-checked': String(counts),
+        title: counts ? 'Antippen: Stunde zählt nicht (Einträge bleiben, fließen aber nicht in die Note ein)' : 'Antippen: Stunde zählt wieder',
+        onClick: () => {
+          pushUndo(g, counts ? 'Stunde zählt nicht' : 'Stunde zählt wieder');
+          setLessonCounts(g, date, !counts);
+          save(); render();
+          toast(counts ? `Stunde vom ${fmtDate(date)} zählt nicht – sie fällt aus allen Häufigkeiten und Durchschnitten heraus.` : `Stunde vom ${fmtDate(date)} zählt wieder.`);
+        },
+      }, label));
+    }
   }
   const att = exemptionsMissingAttest(g);
   if (att.length) {
@@ -77,10 +95,12 @@ export function infoBar(g, p) {
   if (hi.haeufung.length) items.push(h('button.chip-btn.warn', { type: 'button', onClick: () => openHintsSheet(g, p) }, `Häufungen: ${hi.haeufung.length}`));
   if (hi.luecken.length) items.push(h('button.chip-btn', { type: 'button', onClick: () => openHintsSheet(g, p) }, `Wenig beobachtet: ${hi.luecken.length}`));
   items.push(h('span.spacer'));
-  items.push(h('button.chip-btn' + (sel.multi ? '.active' : ''), {
-    type: 'button',
-    onClick: () => { sel.multi = !sel.multi; sel.ids.clear(); render(); },
-  }, sel.multi ? '✓ Mehrfachauswahl beenden' : '☐ Mehrfachauswahl'));
+  if (!locked) {
+    items.push(h('button.chip-btn' + (sel.multi ? '.active' : ''), {
+      type: 'button',
+      onClick: () => { sel.multi = !sel.multi; sel.ids.clear(); render(); },
+    }, sel.multi ? '✓ Mehrfachauswahl beenden' : '☐ Mehrfachauswahl'));
+  }
   const min = Number(S.data.settings.minLessons) || 4;
   return [h('div.infobar', items), h('p.hint', `Neben dem Namen: ${isSek2(g) ? 'Notenpunkte' : 'Note'} nach dem aktuellen Stand („vorl.“ unter ${min} gewerteten Stunden).`)];
 }
@@ -166,35 +186,85 @@ export function stepsTable(g, res) {
 // Stunden einer Person im Zeitraum
 export function lessonTable(g, sid, p) {
   const cfg = subjCfg(g);
-  const reasonText = id => {
-    const r = catOf(cfg, 'einsatzstufe')?.reasons;
-    return r ? ([...r.up, ...r.down].find(x => x.id === id) || {}).text || id : id;
-  };
-  const rows = lessonsIn(g, p).map(d => {
+  const sport = g.fach === 'sport';
+  const off = new Set(lessonsOffIn(g, p));
+  const dates = [...lessonsIn(g, p), ...off].sort();
+  const rows = dates.map(d => {
     const x = lessonInfo(g, sid, d);
-    const items = g.entries.filter(e => e.sid === sid && e.date === d && e.cat !== 'abwesend' && e.cat !== 'befreit')
-      .map(e => {
-        if (e.cat === 'notiz') return `Notiz: ${e.note || ''}`;
-        let s = entryLabel(cfg, e);
-        if (e.reasons && e.reasons.length) s += ` (${e.reasons.map(reasonText).join('; ')})`;
-        if (e.note) s += ` – „${e.note}“`;
-        return s;
-      });
+    const day = g.entries.filter(e => e.sid === sid && e.date === d && e.cat !== 'abwesend' && e.cat !== 'befreit');
+    const stufe = sport ? [...day].reverse().find(e => catOf(cfg, e.cat)?.kind === 'base') : null;
+    // Begründungen der Einsatzstufe: Bausteine und Freitext
+    const begr = [];
+    if (stufe) {
+      if (stufe.reasons && stufe.reasons.length) begr.push(h('div', stufe.reasons.map(id => reasonText(cfg, id)).join(' · ')));
+      if (stufe.note) begr.push(h('div.muted', `„${stufe.note}“`));
+    }
+    const items = day.filter(e => e !== stufe).map(e => {
+      if (e.cat === 'notiz') return `Notiz: ${e.note || ''}`;
+      let s = entryLabel(cfg, e);
+      if (e.reasons && e.reasons.length) s += ` (${e.reasons.map(id => reasonText(cfg, id)).join('; ')})`;
+      if (e.note) s += ` – „${e.note}“`;
+      return s;
+    });
     if (g.fach === 'pb') {
       const wl = { '+': '+', o: 'o', '-': '−', na: 'nicht abgegeben' };
       for (const t of g.tasks) if (t.date === d && t.results[sid] && t.results[sid] !== 'abs') items.push(`${t.title}: ${wl[t.results[sid]]}`);
     }
+    const ds = x.graded ? null : x.reason;
     let status;
-    if (!x.graded) status = h('span.muted', `wertungsfrei (${x.reason})`);
+    if (off.has(d)) status = h('span.tag.off', 'zählt nicht');
+    else if (!x.graded) status = h('span.muted', `wertungsfrei (${ds})`);
     else if (x.unexcused) status = h('span.tag.warn', 'unentschuldigte Befreiung');
-    else if (g.fach === 'sport') {
+    else if (sport) {
       const lv = catOf(cfg, 'einsatzstufe').levels.find(l => l.id === x.level);
-      status = x.zero ? h('span.muted', 'gewertet, nicht im Einsatz-Ø') : h('span', `Einsatz ${lv ? lv.label : x.level}${x.levelEntry ? '' : ' (Standard)'}`);
+      status = x.zero ? h('span.muted', 'gewertet, nicht im Einsatz-Ø')
+        : h('span', `${lv ? lv.label : x.level}${x.levelEntry ? '' : ' (Standard)'}`,
+          x.computed ? h('div.small.muted', `Wert ${fmtValue(x.value)} · berechnet aus Begründungen`) : null);
     } else status = h('span', 'gewertet');
-    return h('tr', h('td', `${weekday(d)} ${fmtShort(d)}`), h('td', status), h('td.small', items.join(' · ')));
+    return h('tr' + (off.has(d) ? '.off' : ''), h('td', `${weekday(d)} ${fmtShort(d)}`), h('td', status),
+      sport ? h('td.small', begr) : null, h('td.small', items.join(' · ')));
   });
   if (!rows.length) return h('p.muted', 'Im Zeitraum wurde noch keine Stunde gezählt.');
-  return h('div.table-wrap', h('table.lesson-table', h('thead', h('tr', h('th', 'Stunde'), h('th', 'Status'), h('th', 'Einträge'))), h('tbody', rows)));
+  return h('div.table-wrap', h('table.lesson-table',
+    h('thead', h('tr', h('th', 'Stunde'), h('th', sport ? 'Einsatzstufe' : 'Status'), sport ? h('th', 'Begründung') : null, h('th', sport ? 'Weitere Einträge' : 'Einträge'))),
+    h('tbody', rows)));
+}
+
+// Zusammenfassung: welche Textbausteine wie oft gewählt wurden (Zahlen nur hier, nur für die Lehrkraft)
+export function reasonSummary(g, res) {
+  const cfg = subjCfg(g);
+  const grund = res.steps.find(s => s.type === 'grund');
+  if (!grund || !grund.reasons) return null;
+  const levels = catOf(cfg, 'einsatzstufe').levels;
+  const known = reasonsOf(cfg);
+  const rows = Object.entries(grund.reasons)
+    .map(([id, n]) => ({ id, n, r: known.find(x => x.id === id) }))
+    .sort((a, b) => b.n - a.n || known.indexOf(a.r) - known.indexOf(b.r));
+  const computed = res.infos.filter(x => !x.zero && x.computed).length;
+  if (!rows.length && !computed) return h('p.muted.small', 'Im Zeitraum wurden noch keine Textbausteine gewählt.');
+  return h('div',
+    rows.length ? h('ul.sum-list', rows.map(({ id, n, r }) => h('li',
+      h('span', reasonText(cfg, id), r ? h('small.muted', ` · ${(levels.find(l => l.id === r.level) || {}).label || ''}`) : null),
+      h('strong', `${n}×`)))) : null,
+    computed ? h('p.muted.small', `${computed} ${computed === 1 ? 'Stunde' : 'Stunden'} „berechnet aus Begründungen“.`) : null);
+}
+
+// Hinweis oben bei der Bearbeitung einer vergangenen Stunde
+export function editDayBanner(g, date, tab) {
+  const locked = isLockedDate(g, date);
+  return h('div.banner.editday' + (locked ? '.locked' : ''),
+    h('div', h('div', `Bearbeitung der Stunde vom ${fmtDate(date)}`), locked ? h('small', LOCKED_TEXT + ' – nur ansehen.') : null),
+    h('div.banner-actions',
+      !locked && g.lessons.includes(date) && btn('Stunde löschen', async () => {
+        const n = g.entries.filter(e => e.date === date).length;
+        if (!await confirmDialog(`Stunde vom ${fmtDate(date)} löschen?${n ? ` Dabei werden ${n} ${n === 1 ? 'Eintrag' : 'Einträge'} dieses Tages entfernt.` : ''} Rückgängig ist danach noch möglich.`, { ok: 'Löschen', danger: true })) return;
+        pushUndo(g, `Stunde vom ${fmtDate(date)} gelöscht`);
+        deleteLesson(g, date);
+        save();
+        go({ name: 'group', groupId: g.id, tab });
+        toast(`Stunde vom ${fmtDate(date)} gelöscht.`);
+      }, 'ghost danger'),
+      btn('Zurück zu heute', () => go({ name: 'group', groupId: g.id, tab }), 'primary')));
 }
 
 // Nachweis-Zusammenfassung für eine Person (genaue Zahlen nur hier)
@@ -210,6 +280,7 @@ export function studentSummary(g, sid, p) {
     if (weakSek2(g, res.grade)) box.append(h('p.warnbox', SEK2_WARN));
     box.append(h('h4', 'Rechenschritte'), stepsTable(g, res));
     box.append(h('h4', 'Stunden'), lessonTable(g, sid, p));
+    if (g.fach === 'sport') box.append(h('h4', 'Gewählte Textbausteine im Zeitraum'), reasonSummary(g, res));
     const hi = hintsOf(g, p).haeufung.filter(x => x.sid === sid);
     if (hi.length) box.append(h('p.warnbox', 'Häufung: ' + hi.map(x => `${x.n}× ${x.label}`).join(', ')));
   }

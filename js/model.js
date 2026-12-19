@@ -5,17 +5,18 @@ import {
   deriveKey, deriveBits, importAesKey, generateDeviceKey, encryptBytes, decryptBytes,
   encryptJSON, decryptJSON, randomBytes, toB64, fromB64, ITERATIONS,
 } from './crypto.js';
-import { defaultSettings, DEFAULT_CLASSES, SUBJECT_ORDER, sportConfig, pbConfig, defaultKeys, defaultOfficial } from './defaults.js';
+import { defaultSettings, DEFAULT_CLASSES, SUBJECT_ORDER, sportConfig, pbConfig, defaultKeys, defaultOfficial, defaultReasons } from './defaults.js';
 import { uid, today, addDays, daysBetween, currentLesson } from './util.js';
 
 // Bei Änderungen am Datenformat: SCHEMA_VERSION erhöhen und unten eine Migration ergänzen.
 // Vor jeder Migration bleibt der alte verschlüsselte Stand als „pre_migration_s<n>“ erhalten.
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 const MIGRATIONS = {
   2: migrateTo2,
   3: migrateTo3,
   4: migrateTo4,
+  5: migrateTo5,
 };
 
 // S.meta: Schlüsselinformationen (v2) oder – vor dem Update – die alten Passwort-Metadaten
@@ -369,6 +370,34 @@ function migrateTo4(d) {
   }
 }
 
+// Version 4 → 5: Textbausteine mit fester Stufe, „Stunde einschätzen“, Stunden, die nicht zählen
+// Die IDs der Bausteine bleiben, damit gespeicherte Begründungen erhalten bleiben.
+const REASON_LEVEL_4 = { u5: 'sg', u3: 'sg', u4: 'sg', u1: 'gut', u2: 'gut', u6: 'gut', d1: 'ausr', d2: 'ausr', d3: 'ausr', d4: 'ausr', d5: 'ausr', d8: 'ausr', d6: 'mang', d7: 'mang', d9: 'mang', d10: 'mang' };
+export function convertReasons(old) {
+  if (Array.isArray(old)) return old;
+  const defs = defaultReasons();
+  if (!old || !(old.up || old.down)) return defs;
+  const out = [];
+  for (const [dir, fallback, tone] of [['up', 'gut', 'gelungen'], ['down', 'ausr', 'arbeiten']]) {
+    for (const r of (old && old[dir]) || []) {
+      out.push({ id: r.id, level: REASON_LEVEL_4[r.id] || fallback, tone, text: r.text, fb: r.fb || '' });
+    }
+  }
+  // neu in 4.1 (befriedigend, ungenügend); in Version 4 entfernte Standardbausteine bleiben entfernt
+  for (const d of defs) if (!REASON_LEVEL_4[d.id] && !out.some(r => r.id === d.id)) out.push(d);
+  // Reihenfolge wie in der Standardliste (sehr gut → ungenügend), eigene Bausteine bei ihrer Stufe
+  const order = ['sg', 'gut', 'befr', 'ausr', 'mang', 'ung'];
+  const idx = r => { const i = defs.findIndex(d => d.id === r.id); return i < 0 ? 999 : i; };
+  return out.sort((a, b) => (order.indexOf(a.level) - order.indexOf(b.level)) || (idx(a) - idx(b)));
+}
+
+function migrateTo5(d) {
+  const sport = d.settings.subjects && d.settings.subjects.sport;
+  const stufe = sport && (sport.cats || []).find(c => c.id === 'einsatzstufe');
+  if (stufe) stufe.reasons = convertReasons(stufe.reasons);
+  for (const g of d.groups) if (!Array.isArray(g.lessonsOff)) g.lessonsOff = [];
+}
+
 function carryConfig4(n, o, fach) {
   if (o.thresholds) for (const k of Object.keys(n.thresholds)) if (Number.isFinite(o.thresholds[k])) n.thresholds[k] = o.thresholds[k];
   if (Number.isFinite(o.periodWeeks)) n.periodWeeks = o.periodWeeks;
@@ -513,7 +542,8 @@ export function newGroup(classId, fach) {
     id: uid(), classId, fach,
     students: [],
     entries: [],
-    lessons: [],         // gezählte Unterrichtstage (JJJJ-MM-TT)
+    lessons: [],         // angelegte Unterrichtstage (JJJJ-MM-TT)
+    lessonsOff: [],      // davon: Stunden, die nicht zählen (Einträge bleiben, fließen aber nicht in die Note ein)
     closed: {},          // Zeitraum-ID → { label, start, end, closedAt, results }
     periods: [],         // individuell angelegte Zeiträume { id, name, start, end }
     tasks: [],           // PB: schriftliche Aufgaben
@@ -562,6 +592,23 @@ export function addLesson(g, date) {
 
 export function removeLesson(g, date) {
   g.lessons = g.lessons.filter(d => d !== date);
+  g.lessonsOff = (g.lessonsOff || []).filter(d => d !== date);
+}
+
+export const lessonCounts = (g, date) => g.lessons.includes(date) && !(g.lessonsOff || []).includes(date);
+
+// Schalter „Stunde zählt“ (legt die Stunde bei Bedarf an)
+export function setLessonCounts(g, date, counts) {
+  addLesson(g, date);
+  const off = (g.lessonsOff || []).filter(d => d !== date);
+  if (!counts) off.push(date);
+  g.lessonsOff = off.sort();
+}
+
+// Stunde löschen: das Datum und alle Einträge dieses Tages
+export function deleteLesson(g, date) {
+  removeLesson(g, date);
+  g.entries = g.entries.filter(e => e.date !== date);
 }
 
 // +1 = positiv, −1 = Abzug, 0 = wertungsfrei bzw. Standard
@@ -612,6 +659,7 @@ export function addEntries(g, sids, o) {
     if (o.note) e.note = o.note;
     if (o.extra) e.extra = { ...o.extra };
     if (o.reasons && o.reasons.length) e.reasons = o.reasons.slice();
+    if (o.computed) { e.computed = true; e.value = o.value; } // „Stunde einschätzen“: Wert aus den Begründungen
     g.entries.push(e);
     added.push(e);
   }

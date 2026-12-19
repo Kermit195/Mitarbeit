@@ -1,8 +1,8 @@
 // Tests für das Bewertungsmodell (Häufigkeiten und Notenpunkte), das Feedback und die Migration.
 // Läuft nur im Arbeitsspeicher; es werden keine Daten gespeichert.
 
-import { S, newData, getClass, migrate, SCHEMA_VERSION } from '../js/model.js';
-import { compute, freqOf, weakSek2, lessonInfo } from '../js/grading.js';
+import { S, newData, getClass, migrate, SCHEMA_VERSION, addEntries, setLessonCounts } from '../js/model.js';
+import { compute, freqOf, weakSek2, lessonInfo, valueFromReasons } from '../js/grading.js';
 import { buildFeedbackText, goalSteps } from '../js/feedback.js';
 import { uid, addDays } from '../js/util.js';
 
@@ -21,7 +21,7 @@ const P = { start: '2026-01-01', end: '2026-12-31', label: 'Testzeitraum' };
 
 function fresh(cls, fach) {
   const g = S.data.groups.find(x => x.fach === fach && getClass(x.classId).name === cls);
-  Object.assign(g, { students: [{ id: 'a', vorname: 'Alex' }], entries: [], lessons: [], tasks: [], periods: [] });
+  Object.assign(g, { students: [{ id: 'a', vorname: 'Alex' }], entries: [], lessons: [], lessonsOff: [], tasks: [], periods: [] });
   delete g.legacyEinsatzUntil;
   return g;
 }
@@ -223,6 +223,104 @@ check('Häufigkeit: keine → null', freqOf(0, 20), null);
   check('Ziel wird aus dem Modell abgeleitet', goalSteps(g, compute(g, 'a', P)).length > 0, true);
   const dev = buildFeedbackText(g, 'a', P, { grade: 2, proposal: 3, reason: 'Du hast im Turnier Verantwortung übernommen.' });
   check('Abweichende Note: Satz mit Begründung', dev.includes('Deine Note weicht vom rechnerischen Vorschlag ab: Du hast im Turnier Verantwortung übernommen.'), true);
+}
+
+// ---------- Version 4.1: Textbausteine mit Stufen, „Stunde einschätzen“, Kalender ----------
+
+{
+  const cfg = S.data.settings.subjects.sport;
+  let r = valueFromReasons(cfg, ['u1', 'd4']);
+  check('Bausteine 11 + 5 → Einsatzwert 8', r.value, 8);
+  check('… Anzeige „befriedigend“', r.level.label, 'befriedigend');
+  r = valueFromReasons(cfg, ['u5', 'u1']);
+  check('Bausteine 14 + 11 → Einsatzwert 12,5', r.value, 12.5);
+  check('… Anzeige „gut“ (Gleichstand → schlechtere Stufe)', r.level.label, 'gut');
+  r = valueFromReasons(cfg, ['u1', 'b1']);
+  check('Bausteine 11 + 8 → Einsatzwert 9,5', r.value, 9.5);
+  check('… Anzeige „befriedigend“ (Gleichstand → schlechtere Stufe)', r.level.label, 'befriedigend');
+  check('Ohne Baustein kein Einsatzwert', valueFromReasons(cfg, []), null);
+  check('Jede Stufe hat Textbausteine (sehr gut bis ungenügend)', ['sg', 'gut', 'befr', 'ausr', 'mang', 'ung'].map(l => cfg.cats.find(c => c.id === 'einsatzstufe').reasons.filter(x => x.level === l).length), [3, 3, 3, 6, 4, 1]);
+
+  // Berechnung mit dem genauen Durchschnitt
+  const ds = dates(4);
+  let g = fresh('8a', 'sport');
+  lessons(g, ds);
+  addEntries(g, ['a'], { cat: 'einsatzstufe', level: 'befr', reasons: ['u1', 'b1'], computed: true, value: 9.5, date: ds[0] });
+  check('„Stunde einschätzen“ 9,5 + 3× Standard 8 → Grundwert (9,5 + 24) ÷ 4 = 8,375', run(g).raw, 8.375);
+  check('… gespeichert: Stufe, Wert, Bausteine', (({ level, value, computed, reasons }) => ({ level, value, computed, reasons }))(g.entries[0]), { level: 'befr', value: 9.5, computed: true, reasons: ['u1', 'b1'] });
+  addEntries(g, ['a'], { cat: 'einsatzstufe', level: 'gut', date: ds[0] });
+  check('Späterer Eintrag ersetzt den früheren der gleichen Stunde', g.entries.filter(e => e.cat === 'einsatzstufe' && e.date === ds[0]).map(e => e.level), ['gut']);
+  addEntries(g, ['a'], { cat: 'unpuenktlich', sign: -1, date: ds[0] });
+  addEntries(g, ['a'], { cat: 'einsatzstufe', level: 'ausr', reasons: ['d4'], computed: true, value: 5, date: ds[0] });
+  check('Abzüge bleiben eigene Einträge und werden nicht ersetzt', g.entries.filter(e => e.date === ds[0]).map(e => e.cat).sort(), ['einsatzstufe', 'unpuenktlich']);
+
+  // Kalender: 12 Stunden, eine nachträglich von Standard auf „gut“
+  const d12 = dates(12);
+  g = fresh('8a', 'sport');
+  lessons(g, d12);
+  addEntries(g, ['a'], { cat: 'einsatzstufe', level: 'gut', date: d12[5] });
+  check('12 Stunden Sport, eine nachträglich „gut“ → Grundwert (11×8 + 11) ÷ 12 = 8,25', run(g).raw, 8.25);
+  check('… Eintrag trägt das Datum der Stunde', g.entries[0].date, d12[5]);
+
+  // Stunde zählt nicht
+  addEntries(g, ['a'], { cat: 'einsatzstufe', level: 'ung', date: d12[0] });
+  addEntries(g, ['a'], { cat: 'vergessen', sign: -1, date: d12[0] });
+  addEntries(g, ['a'], { cat: 'hilfe', sign: 1, date: d12[1] });
+  check('Vorher: 12 gewertete Stunden mit Abzug und Plus', [run(g).total, run(g).steps.some(s => s.type === 'abzug'), run(g).steps.some(s => s.type === 'plus')], [12, true, true]);
+  setLessonCounts(g, d12[0], false);
+  setLessonCounts(g, d12[1], false);
+  let res = run(g);
+  check('„Zählt nicht“: Stunden fallen aus allen Häufigkeiten heraus (10 gewertet)', res.total, 10);
+  check('… und aus dem Durchschnitt: (9×8 + 11) ÷ 10 = 8,3', res.steps.find(s => s.type === 'grund').value, 8.3);
+  check('… kein Abzug und kein Zuschlag mehr aus diesen Stunden', res.steps.filter(s => s.type !== 'grund').length, 0);
+  check('… Einträge bleiben erhalten', g.entries.filter(e => e.date === d12[0]).length, 2);
+  setLessonCounts(g, d12[0], true);
+  check('Wieder „zählt“: Stunde ist zurück', run(g).total, 11);
+
+  // Berechnete Einträge folgen geänderten Punktwerten
+  g = fresh('8a', 'sport');
+  addEntries(g, ['a'], { cat: 'einsatzstufe', level: 'befr', reasons: ['u1', 'd4'], computed: true, value: 8, date: ds[0] });
+  const gut = cfg.cats.find(c => c.id === 'einsatzstufe').levels.find(l => l.id === 'gut');
+  gut.pts = 12;
+  check('Neuberechnung: „gut“ = 12 → (12 + 5) ÷ 2 = 8,5', run(g).raw, 8.5);
+  gut.pts = 11;
+
+  // Feedback ohne Zahlen, Bausteine mit Häufigkeitswort
+  g = fresh('8a', 'sport');
+  lessons(g, d12);
+  addEntries(g, ['a'], { cat: 'einsatzstufe', level: 'befr', reasons: ['u1', 'b3'], computed: true, value: 9.5, date: d12[2] });
+  const text = buildFeedbackText(g, 'a', P);
+  check('Feedback „Stunde einschätzen“: keine Zahlen', /\d/.test(text), false);
+  check('Feedback: Baustein „zeitweise unkonzentriert“ mit Häufigkeitswort', text.includes('Du warst ab und zu zeitweise unkonzentriert.'), true);
+  check('Nachweis-Zählung der Bausteine', run(g).steps.find(s => s.type === 'grund').reasons, { u1: 1, b3: 1 });
+}
+
+// ---------- Migration v4 → v5 ----------
+
+{
+  const d = newData();
+  d.schemaVersion = 4;
+  const st = d.settings.subjects.sport.cats.find(c => c.id === 'einsatzstufe');
+  st.reasons = {
+    up: [{ id: 'u1', text: 'übt konzentriert', fb: 'Du hast {freq} konzentriert geübt.' }, { id: 'ux', text: 'eigener Baustein', fb: 'Eigen {freq}.' }],
+    down: [{ id: 'd4', text: 'muss aufgefordert werden', fb: 'Aufgefordert {freq}.' }, { id: 'd9', text: 'lenkt ab', fb: 'Ab {freq}.' }],
+  };
+  const sport = d.groups.find(g => g.fach === 'sport');
+  delete sport.lessonsOff;
+  sport.lessons = ['2026-12-01'];
+  sport.entries = [{ id: 'e1', sid: 's', cat: 'einsatzstufe', level: 'ausr', sign: -1, date: '2026-12-01', ts: 0, reasons: ['d4', 'ux'], note: 'Text' }];
+  const before = JSON.stringify(sport.entries);
+  const m = migrate(JSON.parse(JSON.stringify(d)));
+  const rs = m.settings.subjects.sport.cats.find(c => c.id === 'einsatzstufe').reasons;
+  const sg = m.groups.find(g => g.id === sport.id);
+  check('Migration v4→v5: Datenformat', m.schemaVersion, SCHEMA_VERSION);
+  check('Migration v4→v5: Bausteine als Liste mit Stufe', Array.isArray(rs), true);
+  check('… geänderte Texte bleiben, Stufe nach Tabelle', [rs.find(r => r.id === 'u1').text, rs.find(r => r.id === 'u1').level, rs.find(r => r.id === 'd4').text, rs.find(r => r.id === 'd4').level, rs.find(r => r.id === 'd9').level], ['übt konzentriert', 'gut', 'muss aufgefordert werden', 'ausr', 'mang']);
+  check('… eigener Baustein „nach oben“ → gut, im Feedback „gelungen“', [rs.find(r => r.id === 'ux').level, rs.find(r => r.id === 'ux').tone], ['gut', 'gelungen']);
+  check('… entfernte Standardbausteine bleiben entfernt, neue „befriedigend“/„ungenügend“ kommen dazu', [rs.some(r => r.id === 'u2'), rs.some(r => r.id === 'b1'), rs.some(r => r.id === 'n1')], [false, true, true]);
+  check('… Einträge unverändert', JSON.stringify(sg.entries), before);
+  check('… „zählt nicht“-Liste angelegt', sg.lessonsOff, []);
+  check('… zweimal ausführen ändert nichts', JSON.stringify(migrate(JSON.parse(JSON.stringify(m)))), JSON.stringify(m));
 }
 
 // ---------- Migration v3 → v4 ----------

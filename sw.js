@@ -1,6 +1,6 @@
 // Service Worker „Mitarbeit“
 // WICHTIG: Bei jedem Update die VERSION erhöhen – nur dann erkennt das iPad die neue Version.
-const VERSION = '4.0.1';
+const VERSION = '4.1.0';
 const CACHE = 'mitarbeit-v' + VERSION;
 
 const ASSETS = [
@@ -31,6 +31,7 @@ const ASSETS = [
   'js/util.js',
   'js/views/auth.js',
   'js/views/backupui.js',
+  'js/views/calendar.js',
   'js/views/common.js',
   'js/views/entries.js',
   'js/views/exportui.js',

@@ -1,25 +1,29 @@
-// Bewertungsmenü für eine oder mehrere Personen
+// Bewertungsmenü für eine oder mehrere Personen (heute oder eine nachträglich bearbeitete Stunde)
 
-import { h, today, addDays, fmtShort, fmtNum } from '../util.js';
+import { h, append, today, addDays, fmtShort, fmtDate, fmtNum } from '../util.js';
 import { subjCfg, findStudent, studentLabel, addEntries, save } from '../model.js';
 import { render, go } from '../nav.js';
-import { openSheet, toast, btn, segmented } from '../ui.js';
+import { openSheet, toast, btn, segmented, confirmDialog } from '../ui.js';
 import {
-  currentPeriod, compute, dayStatus, entryLabel, countMinus, redeStats, hintsOf, exemptionInfo, EFFECT_LABEL,
+  currentPeriod, periodAt, compute, dayStatus, entryLabel, countMinus, redeStats, hintsOf, exemptionInfo, EFFECT_LABEL,
+  catOf, valueFromReasons, reasonsOf, reasonText, fmtValue, isLockedDate, lessonInfo, LOCKED_TEXT,
 } from '../grading.js';
 import { pushUndo, undo } from '../undo.js';
 import { sel, fmtGrade } from './common.js';
 
-export function tapStudent(g, sid) {
+export function tapStudent(g, sid, date = today()) {
   if (sel.multi) {
     if (sel.ids.has(sid)) sel.ids.delete(sid); else sel.ids.add(sid);
     render();
+  } else if (isLockedDate(g, date)) {
+    openDayView(g, sid, date);
   } else {
-    openRateSheet(g, [sid]);
+    openRateSheet(g, [sid], date);
   }
 }
 
-export function longStudent(g, sid) {
+export function longStudent(g, sid, date = today()) {
+  if (isLockedDate(g, date)) return;
   sel.multi = true;
   sel.ids.add(sid);
   render();
@@ -28,13 +32,36 @@ export function longStudent(g, sid) {
 const kindClass = effect => (effect === 'plus' || effect === 'beitrag' ? 'plus' : effect === 'leicht' || effect === 'schwer' ? 'minus' : 'neutral');
 const effectSmall = effect => (effect === 'leicht' ? 'leicht' : effect === 'schwer' ? 'schwer' : effect === 'plus' ? 'Plus' : '');
 
-export function openRateSheet(g, sids) {
+// Schreibgeschützte Ansicht einer Stunde (abgeschlossener Zeitraum)
+export function openDayView(g, sid, date) {
+  const cfg = subjCfg(g);
+  const st = findStudent(g, sid);
+  const x = lessonInfo(g, sid, date);
+  const items = g.entries.filter(e => e.sid === sid && e.date === date).map(e => {
+    let s = entryLabel(cfg, e);
+    if (e.reasons && e.reasons.length) s += ` · ${e.reasons.map(id => reasonText(cfg, id)).join('; ')}`;
+    if (e.note) s += ` – „${e.note}“`;
+    return h('li', s);
+  });
+  const sheet = openSheet(`${studentLabel(st)} · ${fmtDate(date)}`, [
+    h('p.warnbox', LOCKED_TEXT + ' – diese Stunde kann nur angesehen werden.'),
+    h('p', x.graded ? (g.fach === 'sport' && !x.zero ? `Einsatz: ${(catOf(cfg, 'einsatzstufe').levels.find(l => l.id === x.level) || {}).label || x.level}${x.levelEntry ? '' : ' (Standard)'}` : 'gewertet') : `wertungsfrei (${x.reason})`),
+    items.length ? h('ul.plain', items) : h('p.muted', 'Keine Einträge an diesem Tag.'),
+    h('div.btnrow.left', btn('Nachweis ›', () => { sheet.close(); go({ name: 'group', groupId: g.id, tab: 'eintraege', sid }); }, 'ghost')),
+  ]);
+}
+
+export function openRateSheet(g, sids, date = today()) {
   sids = sids.filter(id => findStudent(g, id));
   if (!sids.length) return;
+  if (isLockedDate(g, date)) { toast(LOCKED_TEXT); return; }
   const cfg = subjCfg(g);
+  const isToday = date === today();
+  const dayWord = isToday ? 'heute' : `am ${fmtShort(date)}`;
   const single = sids.length === 1 ? findStudent(g, sids[0]) : null;
   const who = single ? single.vorname : `${sids.length} Personen`;
-  const sheet = openSheet(single ? studentLabel(single) : `${sids.length} Schüler:innen`, [], {});
+  const title = (single ? studentLabel(single) : `${sids.length} Schüler:innen`) + (isToday ? '' : ` · ${fmtDate(date)}`);
+  const sheet = openSheet(title, [], {});
   let note = '';
 
   const noteInput = () => h('input.note-input', {
@@ -42,25 +69,35 @@ export function openRateSheet(g, sids) {
     onInput: e => { note = e.target.value; },
   });
 
-  const commit = o => {
+  // Einsatzstufe: pro Stunde nur ein Eintrag – ein späterer ersetzt den früheren (mit Rückfrage)
+  const confirmReplace = async catId => {
+    const old = sids.map(sid => g.entries.find(e => e.sid === sid && e.date === date && e.cat === catId)).filter(Boolean);
+    if (!old.length) return true;
+    const names = old.map(e => `${findStudent(g, e.sid)?.vorname}: ${entryLabel(cfg, e)}`).join(', ');
+    return confirmDialog(`Für diese Stunde ist schon eine Einsatzstufe eingetragen (${names}). Ersetzen?`, { ok: 'Ersetzen' });
+  };
+
+  const commit = async o => {
+    const c = catOf(cfg, o.cat);
+    if (c && c.kind === 'base' && !await confirmReplace(o.cat)) return;
     const label = entryLabel(cfg, o);
     pushUndo(g, `${who}: ${label}`);
-    const { skipped } = addEntries(g, sids, { ...o, note: (o.note !== undefined ? o.note : note).trim() });
+    const { skipped } = addEntries(g, sids, { ...o, date: isToday ? undefined : date, note: (o.note !== undefined ? o.note : note).trim() });
     sheet.close();
     if (sel.multi) { sel.multi = false; sel.ids.clear(); }
     render();
     const skippedNames = skipped.map(id => findStudent(g, id).vorname).join(', ');
     if (skipped.length === sids.length) {
       undo(); // nichts eingetragen – leeren Rückgängig-Schritt entfernen
-      toast(`Nicht eingetragen: ${skippedNames} ${skipped.length === 1 ? 'ist' : 'sind'} heute nicht anwesend.`);
+      toast(`Nicht eingetragen: ${skippedNames} ${skipped.length === 1 ? 'ist' : 'sind'} ${dayWord} nicht anwesend.`);
       return;
     }
     let msg = `✓ ${who}: ${label}`;
     if (skipped.length) msg += ` · nicht anwesend: ${skippedNames}`;
     if (o.sign < 0) {
-      const p = currentPeriod(g);
+      const p = periodAt(g, date);
       const th = cfg.thresholds.haeufung;
-      const hits = sids.map(sid => [sid, countMinus(g, sid, o.cat, p)]).filter(([, n]) => n >= th);
+      const hits = p ? sids.map(sid => [sid, countMinus(g, sid, o.cat, p)]).filter(([, n]) => n >= th) : [];
       if (hits.length) msg += ' · Häufung: ' + hits.map(([sid, n]) => `${findStudent(g, sid).vorname} ${n}×`).join(', ');
     }
     toast(msg, { label: 'Rückgängig', fn: () => { undo(); render(); } });
@@ -86,33 +123,93 @@ export function openRateSheet(g, sids) {
     ]);
   };
 
-  // Einsatzstufe: Textbausteine (mehrere möglich) und Freitext als Begründung
+  // Baustein-Knöpfe einer Stufe; chosen = Set der gewählten IDs
+  const reasonChips = (list, chosen, onChange) => list.map(r => {
+    const b = h('button.chip-btn' + (chosen.has(r.id) ? '.active' : ''), { type: 'button', onClick: () => {
+      if (chosen.has(r.id)) chosen.delete(r.id); else chosen.add(r.id);
+      b.classList.toggle('active', chosen.has(r.id));
+      if (onChange) onChange();
+    } }, r.text);
+    return b;
+  });
+  const levelSign = (c, pts) => Math.sign(Number(pts) - Number(c.levels.find(l => l.id === cfg.defaultLevel).pts));
+
+  // Bisheriger Weg: erst die Stufe, dann die Begründung (Bausteine dieser Stufe zuerst, weitere aufklappbar)
   const reasonStep = (c, level) => {
-    const def = c.levels.find(l => l.id === cfg.defaultLevel);
-    const dir = Number(level.pts) < Number(def.pts) ? 'down' : Number(level.pts) > Number(def.pts) ? 'up' : null;
     const chosen = new Set();
     const free = h('textarea', { rows: 2, placeholder: 'Freitext (optional)' });
     free.value = note;
-    const chips = dir ? c.reasons[dir].map(r => {
-      const b = h('button.chip-btn', { type: 'button', onClick: () => {
-        if (chosen.has(r.id)) chosen.delete(r.id); else chosen.add(r.id);
-        b.classList.toggle('active', chosen.has(r.id));
-      } }, r.text);
-      return b;
-    }) : [];
+    const all = reasonsOf(cfg);
+    const own = all.filter(r => r.level === level.id);
+    const others = c.levels.filter(l => l.id !== level.id).map(l => [l, all.filter(r => r.level === l.id)]).filter(([, list]) => list.length);
     sheet.setBody([
       stepHead(`Einsatz ${level.label}`),
       h('p.muted.small', level.desc),
-      dir ? h('div.reason-chips', h('p.small', dir === 'down' ? 'Begründung (nach unten):' : 'Begründung (nach oben):'), chips) : null,
+      own.length ? h('div.reason-chips', h('p.small', `Begründung (${level.label}):`), reasonChips(own, chosen)) : null,
+      others.length ? h('details.more-reasons', h('summary', 'Weitere Bausteine'),
+        others.map(([l, list]) => h('div.reason-chips', h('p.small', `${l.label} (${l.pts})`), reasonChips(list, chosen)))) : null,
       h('label.field', h('span', 'Freitext'), free),
       h('div.btnrow', btn('Speichern', () => commit({
-        cat: c.id, sign: Math.sign(Number(level.pts) - Number(def.pts)), level: level.id, reasons: [...chosen], note: free.value,
+        cat: c.id, sign: levelSign(c, level.pts), level: level.id, reasons: [...chosen], note: free.value,
       }), 'primary big')),
     ]);
   };
 
+  // Neuer Weg: „Stunde einschätzen“ – aus den Begründungen wird die Stufe berechnet
+  const assessStep = c => {
+    const chosen = new Set();
+    let override = null;
+    const free = h('textarea', { rows: 2, placeholder: 'Freitext (optional)' });
+    free.value = note;
+    const result = h('div.assess-result');
+    const all = reasonsOf(cfg);
+
+    const update = () => {
+      const r = valueFromReasons(cfg, [...chosen]);
+      const shown = override || (r && r.level.id);
+      const lv = c.levels.find(l => l.id === shown);
+      const levelSeg = segmented(c.levels.map(l => [l.id, l.label]), shown, v => {
+        override = r && v === r.level.id ? null : v;
+        update();
+      }, 'levels');
+      result.replaceChildren();
+      append(result, [
+        r ? h('p', 'Einsatzwert ', h('strong', fmtValue(r.value)), ` (Durchschnitt aus ${chosen.size} ${chosen.size === 1 ? 'Baustein' : 'Bausteinen'})`)
+          : h('p.muted', 'Bausteine antippen – die Stufe wird daraus berechnet.'),
+        lv ? h('p', 'Stufe: ', h('strong', lv.label), override
+          ? h('span.tag.warn', 'von Hand geändert – es zählt der Punktwert der Stufe')
+          : h('span.tag.ok', 'berechnet aus Begründungen')) : null,
+        h('div.field', h('span.small', 'Stufe vor dem Speichern ändern:'), levelSeg),
+      ]);
+    };
+
+    const doSave = () => {
+      const r = valueFromReasons(cfg, [...chosen]);
+      if (!r && !override) { toast('Bitte mindestens einen Baustein oder eine Stufe wählen.'); return; }
+      if (override) {
+        const lv = c.levels.find(l => l.id === override);
+        commit({ cat: c.id, sign: levelSign(c, lv.pts), level: lv.id, reasons: [...chosen], note: free.value });
+      } else {
+        commit({ cat: c.id, sign: levelSign(c, r.value), level: r.level.id, reasons: [...chosen], note: free.value, computed: true, value: r.value });
+      }
+    };
+
+    sheet.setBody([
+      stepHead('Stunde einschätzen'),
+      h('p.muted.small', 'Alle zutreffenden Bausteine antippen. Für die Note zählt der genaue Durchschnitt ihrer Punktwerte.'),
+      c.levels.map(l => {
+        const list = all.filter(r => r.level === l.id);
+        return list.length ? h('div.reason-chips.level-group', h('p.small', `${l.label} (${l.pts})`), reasonChips(list, chosen, update)) : null;
+      }),
+      h('label.field', h('span', 'Freitext'), free),
+      result,
+      h('div.btnrow', btn('Speichern', doSave, 'primary big')),
+    ]);
+    update();
+  };
+
   const exemptForm = c => {
-    const bis = h('input', { type: 'date', value: addDays(today(), 7), min: today() });
+    const bis = h('input', { type: 'date', value: addDays(date, 7), min: date });
     let attest = false;
     sheet.setBody([
       stepHead(c.label),
@@ -127,7 +224,7 @@ export function openRateSheet(g, sids) {
     ]);
   };
 
-  const singleStatus = single ? dayStatus(g, single.id, today()) : null;
+  const singleStatus = single ? dayStatus(g, single.id, date) : null;
   const visible = c => (c.kind === 'passive' ? !!(single && singleStatus.exempt) : true);
 
   const catRow = c => {
@@ -156,9 +253,13 @@ export function openRateSheet(g, sids) {
       h('div.rbtns', b));
   };
 
+  const assessRow = c => h('div.catrow',
+    h('div.catlabel', h('span', 'Stunde einschätzen'), h('small', 'Begründungen antippen – die Einsatzstufe wird daraus berechnet')),
+    h('div.rbtns', h('button.rb.neutral.assess', { type: 'button', onClick: () => assessStep(c) }, 'Begründungen ›')));
+
   const singleInfo = () => {
     const st = single;
-    const p = currentPeriod(g);
+    const p = periodAt(g, date) || (isToday ? currentPeriod(g) : null);
     const ds = singleStatus;
     const items = [];
     if (p) {
@@ -172,9 +273,11 @@ export function openRateSheet(g, sids) {
       }
       for (const x of hintsOf(g, p).haeufung.filter(x => x.sid === st.id)) items.push(h('span.tag.warn', `${x.n}× ${x.label}`));
     }
+    const stufe = g.entries.filter(e => e.sid === st.id && e.date === date && catOf(cfg, e.cat)?.kind === 'base').pop();
+    if (stufe) items.push(h('span.tag', `${isToday ? 'Heute' : 'In dieser Stunde'}: ${entryLabel(cfg, stufe)}`));
     const actions = [];
     if (ds.absent) {
-      items.push(h('span.tag.absent', 'heute nicht anwesend'));
+      items.push(h('span.tag.absent', `${dayWord} nicht anwesend`));
       actions.push(btn('Doch anwesend', () => {
         pushUndo(g, 'Abwesenheit gelöscht');
         g.entries = g.entries.filter(e => e !== ds.absent);
@@ -194,7 +297,7 @@ export function openRateSheet(g, sids) {
       }
       actions.push(btn('Befreiung beenden', () => {
         pushUndo(g, 'Befreiung beendet');
-        ds.exempt.extra.bis = addDays(today(), -1);
+        ds.exempt.extra.bis = addDays(date, -1);
         save(); sheet.close(); render();
       }, 'ghost'));
     }
@@ -206,11 +309,18 @@ export function openRateSheet(g, sids) {
     const parts = [noteInput()];
     if (single) parts.push(singleInfo());
     else parts.push(h('p.muted.small', sids.map(id => studentLabel(findStudent(g, id))).join(', ')));
+    const stufe = cfg.cats.find(c => c.kind === 'base' && !c.hidden);
     for (const sec of cfg.sections) {
       const cats = cfg.cats.filter(c => c.section === sec.id && !c.hidden && visible(c));
-      if (!cats.length) continue;
-      parts.push(h('h3.sec-title', sec.label));
-      parts.push(h('div.catlist', cats.map(catRow)));
+      if (cats.length) {
+        parts.push(h('h3.sec-title', sec.label));
+        parts.push(h('div.catlist', cats.map(catRow)));
+      }
+      // Direkt unter „Anwesenheit“: „Stunde einschätzen“ (Sport)
+      if (sec.id === 'anwesenheit' && stufe && reasonsOf(cfg).length) {
+        parts.push(h('h3.sec-title', 'Stunde einschätzen'));
+        parts.push(h('div.catlist', assessRow(stufe)));
+      }
     }
     sheet.setBody(parts);
   }

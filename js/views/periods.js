@@ -1,10 +1,10 @@
 // Zeiträume & Noten: individuelle Zeiträume, gezählte Stunden, Notenvorschläge, Abschluss
 
 import { h, uid, today, addDays, fmtDate, fmtShort, isoDate, daysBetween, weekday } from '../util.js';
-import { S, save, subjCfg, sortedStudents, studentLabel, addLesson, removeLesson } from '../model.js';
+import { S, save, subjCfg, sortedStudents, studentLabel, addLesson, setLessonCounts } from '../model.js';
 import { go, render } from '../nav.js';
 import { btn, formDialog, confirmDialog, alertDialog, toast } from '../ui.js';
-import { periodsOf, compute, hintsOf, redeStats, lessonsIn, weakSek2, fmtSigned } from '../grading.js';
+import { periodsOf, compute, hintsOf, redeStats, lessonsIn, lessonsOffIn, weakSek2, fmtSigned } from '../grading.js';
 import { pushUndo } from '../undo.js';
 import { fmtGrade, SEK2_WARN } from './common.js';
 import { exportSection } from './exportui.js';
@@ -99,20 +99,30 @@ async function editPeriod(g, per) {
 
 function lessonsCard(g, p) {
   const dates = lessonsIn(g, p);
+  const off = lessonsOffIn(g, p);
+  const closed = !!(p.rec && p.rec.closedAt);
+  const live = g.fach === 'sport' ? 'erfassen' : 'sitzplan';
+  const openDay = d => go({ name: 'group', groupId: g.id, tab: live, date: d === today() ? null : d });
   return h('details.card.lessons',
-    h('summary', `Gezählte Stunden in diesem Zeitraum: ${dates.length}`),
-    h('p.muted.small', 'Eine Stunde wird automatisch gezählt, sobald an einem Tag ein Eintrag gemacht wird (Doppelstunde = 1 Stunde). Stunden ohne Einträge über „Heutige Stunde zählen“ oder hier hinzufügen.'),
-    h('div.lesson-chips', dates.map(d => h('span.lesson-chip', `${weekday(d)} ${fmtShort(d)}`,
-      h('button', {
-        type: 'button', 'aria-label': `${fmtDate(d)} entfernen`,
-        onClick: async () => {
-          if (!await confirmDialog(`Stunde vom ${fmtDate(d)} nicht mehr zählen? Einträge dieses Tages bleiben erhalten.`, { ok: 'Entfernen', danger: true })) return;
-          pushUndo(g, 'Stunde entfernt');
-          removeLesson(g, d);
+    h('summary', `Gezählte Stunden in diesem Zeitraum: ${dates.length}` + (off.length ? ` (dazu ${off.length}, die nicht ${off.length === 1 ? 'zählt' : 'zählen'})` : '')),
+    h('p.muted.small', 'Eine Stunde wird automatisch gezählt, sobald an einem Tag ein Eintrag gemacht wird (Doppelstunde = 1 Stunde). Datum antippen, um die Stunde zu öffnen und zu bearbeiten (auch über „📅 Kalender“). ✕ = Stunde zählt nicht; die Einträge bleiben erhalten.'),
+    h('div.lesson-chips', dates.map(d => h('span.lesson-chip',
+      h('button.lc-open', { type: 'button', onClick: () => openDay(d) }, `${weekday(d)} ${fmtShort(d)}`),
+      !closed && h('button', {
+        type: 'button', 'aria-label': `${fmtDate(d)}: zählt nicht`, title: 'Stunde zählt nicht',
+        onClick: () => {
+          pushUndo(g, 'Stunde zählt nicht');
+          setLessonCounts(g, d, false);
           save(); render();
         },
-      }, '✕')))),
-    h('div.btnrow.left', btn('＋ Stunde hinzufügen', async () => {
+      }, '✕'))),
+    off.map(d => h('span.lesson-chip.off',
+      h('button.lc-open', { type: 'button', onClick: () => openDay(d) }, `${weekday(d)} ${fmtShort(d)} · zählt nicht`),
+      !closed && h('button', {
+        type: 'button', 'aria-label': `${fmtDate(d)}: zählt wieder`, title: 'Stunde zählt wieder',
+        onClick: () => { pushUndo(g, 'Stunde zählt wieder'); setLessonCounts(g, d, true); save(); render(); },
+      }, '↺')))),
+    !closed && h('div.btnrow.left', btn('＋ Stunde hinzufügen', async () => {
       const res = await formDialog({
         title: 'Stunde hinzufügen',
         fields: [{ name: 'date', label: 'Datum', type: 'date', value: today() > p.end ? p.end : today(), min: p.start, max: p.end, required: true }],

@@ -112,11 +112,13 @@ export function feedbackParts(g, sid, p, { grade, reason, proposal } = {}) {
       const nearest = [...levels].sort((a, b) => Math.abs(a.pts - grund.value) - Math.abs(b.pts - grund.value))[0];
       (grund.value >= defPts ? good : work).push(nearest.fb);
     }
-    const all = [...stufe.reasons.up.map(r => ({ ...r, up: true })), ...stufe.reasons.down.map(r => ({ ...r, up: false }))];
-    for (const r of all) {
+    // Textbausteine: unter „gelungen“ oder „arbeiten“ je nach Einstellung, mit Häufigkeitswort statt Zahl
+    for (const r of Array.isArray(stufe.reasons) ? stufe.reasons : []) {
       const n = grund.reasons[r.id];
-      if (!n) continue;
-      (r.up ? good : work).push(fill(r.fb, { freq: word(freqOf(n, res.total)) }));
+      if (!n || !r.fb) continue;
+      const lv = levels.find(l => l.id === r.level);
+      const up = r.tone ? r.tone === 'gelungen' : (lv ? Number(lv.pts) >= defPts : false);
+      (up ? good : work).push(fill(r.fb, { freq: word(freqOf(n, res.total)) }));
     }
     for (const x of grund.notes) {
       const lv = levels.find(l => l.id === x.level);

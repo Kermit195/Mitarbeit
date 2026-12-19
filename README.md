@@ -10,7 +10,24 @@ Mit dieser App erfasst du die Mitarbeit von Schüler:innen in **Sport** und **Po
 
 ---
 
-## Neu in Version 4.0.0: Häufigkeiten und Notenpunkte
+## Neu in Version 4.1.0: Stunde einschätzen und Kalender
+
+- **Textbausteine mit Stufen (Sport):** Jeder Baustein gehört fest zu einer Einsatzstufe und hat deren Punktwert (sehr gut 14 · gut 11 · befriedigend 8 · ausreichend 5 · mangelhaft 2 · ungenügend 0). Text, Stufe, Feedback-Satz und „gelungen/arbeiten“ sind unter *Einstellungen → Sport → Textbausteine* änderbar.
+- **„Stunde einschätzen“:** Im Eintragsmenü direkt unter „Anwesenheit“. Bausteine antippen (mehrere möglich), dazu Freitext.
+  - Einsatzwert = Durchschnitt der Punktwerte, z. B. 11 + 5 → 8. Für die Note zählt der genaue Wert (z. B. 9,5).
+  - Angezeigt wird die nächstliegende Stufe (bei Gleichstand die schlechtere) mit „berechnet aus Begründungen“.
+  - Die Stufe lässt sich vor dem Speichern ändern; dann zählt der Punktwert dieser Stufe.
+  - Der bisherige Weg (erst Stufe, dann Begründung) bleibt. Ein späterer Einsatz-Eintrag ersetzt den früheren derselben Stunde (mit Rückfrage). Abzüge bleiben eigene Einträge.
+- **Nachweis:** pro Stunde Einsatzstufe, Bausteine, Freitext, „berechnet aus Begründungen“ und weitere Einträge; dazu eine Übersicht, welche Bausteine wie oft gewählt wurden (Zahlen nur hier). Das Feedback bleibt ohne Zahlen.
+- **Kalender (Sport und PB):** Knopf „📅 Kalender“ oben in jeder Lerngruppe.
+  - Monatsansicht: ● Stunde gewertet, ○ Stunde zählt nicht, laufender Zeitraum farbig.
+  - Tag antippen öffnet die Stunde in der gewohnten Ansicht (Liste bzw. Sitzplan) mit allen Funktionen. Oben steht „Bearbeitung der Stunde vom …“ mit „Zurück zu heute“ und „Stunde löschen“.
+  - Tag ohne Stunde: „Stunde für diesen Tag nachtragen?“
+  - Schalter „Stunde zählt“ (auch heute): Eine Stunde, die nicht zählt, fällt aus allen Häufigkeiten und Durchschnitten heraus; ihre Einträge bleiben.
+  - Stunden in abgeschlossenen Zeiträumen sind nur ansehbar („Zeitraum abgeschlossen, Note bereits bestätigt“).
+- **Datenformat 5:** Bausteine werden umgestellt (IDs bleiben, gespeicherte Begründungen bleiben erhalten; eigene Bausteine „nach oben“ → gut, „nach unten“ → ausreichend). Vorher legt die App eine interne Kopie an; ältere Sicherungen werden beim Laden genauso umgestellt.
+
+## Version 4.0.0: Häufigkeiten und Notenpunkte
 
 Das neue Modell ersetzt das Rechnen mit Prozent (Version 3) und das Punktekonto (Version 2).
 
@@ -167,7 +184,7 @@ GitHub Pages stellt die App-Dateien nur bereit. **Schülerdaten landen nie auf G
 
 **Neue Version veröffentlichen:**
 1. Geänderte Dateien hochladen (**Add file → Upload files**, gleiche Ordnerstruktur).
-2. In `sw.js` die Zeile `const VERSION = '…';` erhöhen (aktuell `4.0.1`).
+2. In `sw.js` die Zeile `const VERSION = '…';` erhöhen (aktuell `4.1.0`).
 3. Neue App-Dateien in `ASSETS` in `sw.js` eintragen.
 4. Bei Änderungen am Datenformat: `SCHEMA_VERSION` in `js/model.js` erhöhen und eine Migration in `MIGRATIONS` ergänzen.
 

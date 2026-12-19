@@ -4,7 +4,7 @@ import { h, uid, today } from '../util.js';
 import { save, sortedStudents, studentLabel } from '../model.js';
 import { render } from '../nav.js';
 import { btn, formDialog, confirmDialog } from '../ui.js';
-import { currentPeriod, compute, dayStatus, redeStats } from '../grading.js';
+import { currentPeriod, periodAt, compute, dayStatus, redeStats } from '../grading.js';
 import { sel, infoBar, selectionBar, scoreBadge, emptyStudents } from './common.js';
 import { openRateSheet, tapStudent, longStudent } from './rate.js';
 
@@ -14,13 +14,13 @@ const TH = 80;     // Kachelhöhe
 const BOARD = 64;  // Platz für „Tafel / Lehrkraft“ am unteren Rand
 const HA_SYM = { '+': 'HA +', o: 'HA o', '-': 'HA −' };
 
-export function renderSeatplan(main, g) {
+export function renderSeatplan(main, g, t = today()) {
   if (!g.students.length) { main.append(emptyStudents(g)); return; }
   if (!g.seatplans.length) g.seatplans.push({ id: uid(), name: 'Reihen', pos: {}, scale: 0.75 });
   const plan = g.seatplans.find(sp => sp.id === g.activeSeat) || g.seatplans[0];
   g.activeSeat = plan.id;
   const locked = g.seatLocked !== false;
-  const p = currentPeriod(g);
+  const p = t === today() ? currentPeriod(g) : periodAt(g, t);
   const s = Number(plan.scale) || 0.75;        // Kachelgröße dieses Sitzplans
   const U = GRID * s, tw = TW * s, th = TH * s, board = BOARD * Math.max(0.7, s);
 
@@ -44,7 +44,7 @@ export function renderSeatplan(main, g) {
       type: 'button',
       onClick: () => { g.seatLocked = !locked; save(); render(); },
     }, locked ? '🔒 Gesperrt' : '🔓 Verschieben aktiv')));
-  main.append(...infoBar(g, p));
+  main.append(...infoBar(g, p, t));
   if (!locked) main.append(h('p.hint', 'Kacheln ziehen, um sie anzuordnen. Sie rasten am Raster ein; auf einen besetzten Platz gezogen, tauschen zwei Kacheln. Zum Bewerten wieder sperren.'));
 
   const students = sortedStudents(g);
@@ -65,7 +65,6 @@ export function renderSeatplan(main, g) {
     h('div.board', 'Tafel · Lehrkraft'));
   canvas.style.setProperty('--s', String(s));
 
-  const t = today();
   const rs = p ? redeStats(g, p) : null;
   for (const st of students) {
     const ps = plan.pos[st.id];
@@ -79,7 +78,7 @@ export function renderSeatplan(main, g) {
       h('div.seat-meta',
         sc && scoreBadge(g, sc),
         rs && h('span.rede', { title: 'Redebeiträge im Zeitraum' }, '💬 ' + (rs.counts[st.id] || 0))));
-    attachTile(tile, g, plan, st, locked, U, th, board);
+    attachTile(tile, g, plan, st, locked, U, th, board, t);
     canvas.append(tile);
   }
   // Gesperrt: zu breite Pläne (z. B. im Hochformat) verkleinert vollständig anzeigen
@@ -93,7 +92,7 @@ export function renderSeatplan(main, g) {
   }
 
   const active = students.filter(st => !dayStatus(g, st.id, t).inactive).map(st => st.id);
-  const bar = selectionBar(active, () => openRateSheet(g, [...sel.ids]));
+  const bar = selectionBar(active, () => openRateSheet(g, [...sel.ids], t));
   if (bar) { main.classList.add('with-selbar'); main.append(bar); }
 }
 
@@ -125,7 +124,7 @@ function placeMissing(plan, students, width) {
   return true;
 }
 
-function attachTile(tile, g, plan, st, locked, U, th, board) {
+function attachTile(tile, g, plan, st, locked, U, th, board, t) {
   let pid = null, sx = 0, sy = 0, ox = 0, oy = 0, moved = false, lt = null, suppress = false;
   tile.addEventListener('pointerdown', e => {
     if (e.button > 0) return;
@@ -134,7 +133,7 @@ function attachTile(tile, g, plan, st, locked, U, th, board) {
     moved = false; suppress = false;
     if (!locked) { try { tile.setPointerCapture(pid); } catch { /* ignorieren */ } }
     clearTimeout(lt);
-    lt = setTimeout(() => { if (pid !== null && !moved) { suppress = true; pid = null; longStudent(g, st.id); } }, 550);
+    lt = setTimeout(() => { if (pid !== null && !moved) { suppress = true; pid = null; longStudent(g, st.id, t); } }, 550);
   });
   tile.addEventListener('pointermove', e => {
     if (e.pointerId !== pid) return;
@@ -168,8 +167,8 @@ function attachTile(tile, g, plan, st, locked, U, th, board) {
   };
   tile.addEventListener('pointerup', e => end(e, false));
   tile.addEventListener('pointercancel', e => end(e, true));
-  tile.addEventListener('click', () => { if (suppress) { suppress = false; return; } tapStudent(g, st.id); });
-  tile.addEventListener('keydown', e => { if (e.key === 'Enter') tapStudent(g, st.id); });
+  tile.addEventListener('click', () => { if (suppress) { suppress = false; return; } tapStudent(g, st.id, t); });
+  tile.addEventListener('keydown', e => { if (e.key === 'Enter') tapStudent(g, st.id, t); });
   tile.addEventListener('contextmenu', e => e.preventDefault());
 }
 
